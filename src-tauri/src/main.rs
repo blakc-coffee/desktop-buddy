@@ -138,11 +138,21 @@ fn prune_recent(db: &Connection, now_ms: i64) -> Result<(), String> {
     }
     Ok(())
 }
+/// Removes recent rows for paths that are now pinned on the shelf.
+fn drop_recent(db: &Connection, paths: &[String]) -> Result<(), String> {
+    for item in rows(db)?.into_iter().filter(|i| i.kind == "recent" && paths.contains(&i.path)) {
+        db.execute("DELETE FROM items WHERE id=?1", [&item.id]).map_err(err)?;
+    }
+    Ok(())
+}
 /// Keeps a recent file on the shelf for good.
 fn pin(db: &Connection, id: &str) -> Result<(), String> {
     let mut item = get(db, id)?;
     if item.kind != "recent" {
         return Err("Only recent files can be pinned.".into());
+    }
+    if rows(db)?.iter().any(|i| i.kind == "shelf" && i.path == item.path) {
+        return drop_recent(db, &[item.path]);
     }
     if !Path::new(&item.path).exists() {
         return Err("A dropped path no longer exists.".into());
@@ -748,9 +758,11 @@ fn stage_paths(
         });
     }
     let tx = db.transaction().map_err(err)?;
+    let pinned: Vec<String> = staged.iter().map(|i| i.path.clone()).collect();
     for i in staged {
         put(&tx, &i)?;
     }
+    drop_recent(&tx, &pinned)?;
     tx.commit().map_err(err)?;
     drop(db);
     changed(&app, &core);
@@ -832,8 +844,43 @@ struct Provider {
     path: String,
     description: String,
 }
+/// PATH parts joined in order, dropping repeats (Windows paths compare case-insensitively).
+fn merge_paths(parts: &[std::ffi::OsString]) -> std::ffi::OsString {
+    let mut seen = std::collections::HashSet::new();
+    let dirs: Vec<PathBuf> = parts
+        .iter()
+        .flat_map(std::env::split_paths)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .filter(|dir| seen.insert(dir.to_string_lossy().trim_end_matches('\\').to_lowercase()))
+        .collect();
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+fn registry_path(root: windows::Win32::System::Registry::HKEY, key: windows::core::PCWSTR) -> std::ffi::OsString {
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
+    let mut buffer = vec![0u16; 32_768];
+    let mut bytes = (buffer.len() * 2) as u32;
+    let status = unsafe {
+        RegGetValueW(root, key, windows::core::w!("Path"), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, None,
+            Some(buffer.as_mut_ptr().cast()), Some(&mut bytes))
+    };
+    if status.is_err() {
+        return std::ffi::OsString::new();
+    }
+    let chars = (bytes as usize / 2).saturating_sub(1).min(buffer.len());
+    std::ffi::OsString::from(String::from_utf16_lossy(&buffer[..chars]))
+}
+/// The process PATH was copied at launch; adding the user and machine PATH from the registry
+/// lets an agent installed while Buddy runs be found without a restart.
+fn fresh_path() -> std::ffi::OsString {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    merge_paths(&[
+        std::env::var_os("PATH").unwrap_or_default(),
+        registry_path(HKEY_CURRENT_USER, windows::core::w!("Environment")),
+        registry_path(HKEY_LOCAL_MACHINE, windows::core::w!("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment")),
+    ])
+}
 fn resolve_cli(name: &str) -> Option<PathBuf> {
-    let env = std::env::var_os("PATH")?;
+    let env = fresh_path();
     for dir in std::env::split_paths(&env) {
         for suffix in [".exe", ".cmd", ""] {
             let p = dir.join(format!("{name}{suffix}"));
@@ -1446,6 +1493,28 @@ mod storage_tests {
         assert_eq!(timer.parent_id, "t1");
         assert_eq!(timer.duration_ms, 1_500_000);
         assert_eq!(timer.state, "running");
+    }
+    #[test]
+    fn fresh_path_merges_without_duplicates() {
+        use std::ffi::OsString;
+        let merged = merge_paths(&[OsString::from("C:\\a;C:\\b"), OsString::from("c:\\B;C:\\c"), OsString::new()]);
+        let parts: Vec<_> = std::env::split_paths(&merged).collect();
+        assert_eq!(parts, vec![PathBuf::from("C:\\a"), PathBuf::from("C:\\b"), PathBuf::from("C:\\c")]);
+    }
+    #[test]
+    fn a_pinned_path_leaves_recent() {
+        let db = database();
+        upsert_recent(&db, &["C:/a.txt".into(), "C:/b.txt".into()], 0).unwrap();
+        drop_recent(&db, &["C:/a.txt".into()]).unwrap();
+        assert_eq!(recents(&db).iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), vec!["C:/b.txt"]);
+        let file = std::env::temp_dir().join("buddy-recent-dup-test.txt");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.display().to_string();
+        put(&db, &Item { id: "s".into(), kind: "shelf".into(), title: "dup".into(), path: path.clone(), ..Default::default() }).unwrap();
+        put(&db, &Item { id: "r".into(), kind: "recent".into(), title: "dup".into(), path: path.clone(), ..Default::default() }).unwrap();
+        pin(&db, "r").unwrap();
+        assert_eq!(rows(&db).unwrap().iter().filter(|i| i.path == path).count(), 1);
+        let _ = std::fs::remove_file(file);
     }
     #[test]
     fn hotkey_presets_only() {

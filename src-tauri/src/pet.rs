@@ -1219,6 +1219,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let user_visible = with_state(|s| s.control.status.lock().is_ok_and(|v| v.visible)).unwrap_or(false);
             let show = visible_after(user_visible, wp.0 != 0);
             let _ = ShowWindow(hwnd, if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            with_state(|s| {
+                update_countdown_tick(hwnd, &s.indicators);
+                if !show {
+                    advance_motion(hwnd, s, None);
+                }
+            });
             LRESULT(0)
         }
         GREET => {
@@ -1395,7 +1401,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         } else if paw {
                             show_todos(&app, hwnd);
                         } else {
-                            crate::bar::toggle(&app, hwnd);
+                            crate::bar::answer(&app, hwnd);
                         }
                     }
                 }
@@ -1484,7 +1490,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_KEYDOWN if wp.0 == VK_RETURN.0 as usize || wp.0 == VK_SPACE.0 as usize => {
             if let Some(app) = with_state(|s| s.app.clone()) {
-                crate::bar::toggle(&app, hwnd);
+                crate::bar::answer(&app, hwnd);
             }
             LRESULT(0)
         }

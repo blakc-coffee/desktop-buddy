@@ -1655,14 +1655,47 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
+#[derive(Debug, PartialEq)]
+enum ToggleStep {
+    Open,
+    Hide,
+    Raise,
+}
+/// A bar the user is typing in toggles closed; one shown in the background (the greeting) comes forward.
+fn toggle_step(visible: bool, foreground: bool) -> ToggleStep {
+    match (visible, foreground) {
+        (false, _) => ToggleStep::Open,
+        (true, true) => ToggleStep::Hide,
+        (true, false) => ToggleStep::Raise,
+    }
+}
+/// The hotkey: open, close, or bring a background bar forward as a normal bar.
 pub unsafe fn toggle(app: &tauri::AppHandle, pet: HWND) {
-    if let Some(h) = get(|b| b.hwnd) {
-        if IsWindowVisible(h).as_bool() {
-            hide();
-            return;
+    toggle_with(app, pet, false);
+}
+/// A click on the pet: like the hotkey, but a waiting greeting stays a greeting so it can be answered.
+pub unsafe fn answer(app: &tauri::AppHandle, pet: HWND) {
+    toggle_with(app, pet, true);
+}
+unsafe fn toggle_with(app: &tauri::AppHandle, pet: HWND, keep_greeting: bool) {
+    let state = get(|b| (IsWindowVisible(b.hwnd).as_bool(), GetForegroundWindow() == b.hwnd, b.hwnd, b.edit));
+    match state.map_or(ToggleStep::Open, |(visible, foreground, ..)| toggle_step(visible, foreground)) {
+        ToggleStep::Open => open(app, pet, None),
+        ToggleStep::Hide => hide(),
+        ToggleStep::Raise => {
+            let (_, _, hwnd, edit) = state.unwrap_or_default();
+            if !keep_greeting {
+                let _ = KillTimer(Some(hwnd), GREETING_TIMER);
+                change(|b| {
+                    b.focus_prompt = false;
+                    b.placeholder = PLACEHOLDER;
+                });
+                refresh();
+            }
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(Some(edit));
         }
     }
-    open(app, pet, None);
 }
 /// Opens the bar. A greeting opens it without taking focus and with the question as placeholder.
 unsafe fn open(app: &tauri::AppHandle, pet: HWND, greeting: Option<&'static str>) {
@@ -1968,6 +2001,12 @@ mod tests {
             let _ = DeleteObject(bitmap.into());
             let _ = DeleteDC(dc);
         }
+    }
+    #[test]
+    fn toggling_a_background_bar_raises_it_instead_of_hiding() {
+        assert_eq!(toggle_step(false, false), ToggleStep::Open);
+        assert_eq!(toggle_step(true, true), ToggleStep::Hide);
+        assert_eq!(toggle_step(true, false), ToggleStep::Raise);
     }
     #[test]
     fn greeting_rules() {

@@ -1,24 +1,28 @@
 //! Hides the pet while a fullscreen app (a game, slides, full-screen video) is in front.
-//! Windows reports that state through SHQueryUserNotificationState; it is re-checked only when
-//! the foreground window changes or resizes (WinEvent hooks), so nothing polls while idle.
+//! Windows reports that state through SHQueryUserNotificationState. It is checked once at start,
+//! on every foreground change, and when the foreground window itself moves or resizes (F11
+//! fullscreen does not change the foreground). The resize hook follows the foreground process
+//! only, so mouse moves and other apps' windows never wake Buddy.
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicIsize, Ordering},
     OnceLock,
 };
 use windows::Win32::{
     Foundation::HWND,
     UI::{
-        Accessibility::{SetWinEventHook, HWINEVENTHOOK},
+        Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
         Shell::SHQueryUserNotificationState,
         WindowsAndMessaging::{
-            GetForegroundWindow, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, OBJID_WINDOW,
-            WINEVENT_OUTOFCONTEXT,
+            GetForegroundWindow, GetWindowThreadProcessId, EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_SYSTEM_FOREGROUND, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT,
         },
     },
 };
 
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// The location hook for the current foreground process, replaced on each foreground change.
+static LOCATION_HOOK: AtomicIsize = AtomicIsize::new(0);
 
 /// QUNS_BUSY (2, borderless fullscreen such as F11 video), QUNS_RUNNING_D3D_FULL_SCREEN (3) and
 /// QUNS_PRESENTATION_MODE (4) mean the user should not see a pet on top.
@@ -33,15 +37,26 @@ pub fn install(app: tauri::AppHandle) {
     }
     unsafe {
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(changed), 0, 0, WINEVENT_OUTOFCONTEXT);
-        SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(changed), 0, 0, WINEVENT_OUTOFCONTEXT);
+        follow(GetForegroundWindow());
+        check();
     }
 }
 
-unsafe extern "system" fn changed(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
-    // Location changes fire for carets and every window; only the foreground window's own frame counts.
-    if event == EVENT_OBJECT_LOCATIONCHANGE && (object != OBJID_WINDOW.0 || child != 0 || hwnd != GetForegroundWindow()) {
-        return;
+/// Re-hooks location changes for the process that owns `window`.
+unsafe fn follow(window: HWND) {
+    let mut process = 0u32;
+    GetWindowThreadProcessId(window, Some(&mut process));
+    let old = LOCATION_HOOK.swap(0, Ordering::SeqCst);
+    if old != 0 {
+        let _ = UnhookWinEvent(HWINEVENTHOOK(old as _));
     }
+    if process != 0 {
+        let hook = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(changed), process, 0, WINEVENT_OUTOFCONTEXT);
+        LOCATION_HOOK.store(hook.0 as isize, Ordering::SeqCst);
+    }
+}
+
+unsafe fn check() {
     let Ok(state) = SHQueryUserNotificationState() else { return };
     let hide = hide_for(state.0);
     if HIDDEN.swap(hide, Ordering::SeqCst) != hide {
@@ -49,6 +64,16 @@ unsafe extern "system" fn changed(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obje
             crate::pet::set_fullscreen(app, hide);
         }
     }
+}
+
+unsafe extern "system" fn changed(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
+    if event == EVENT_SYSTEM_FOREGROUND {
+        follow(hwnd);
+    } else if object != OBJID_WINDOW.0 || child != 0 || hwnd != GetForegroundWindow() {
+        // Carets, cursors and child windows of the foreground app move constantly; only its frame counts.
+        return;
+    }
+    check();
 }
 
 #[cfg(test)]
