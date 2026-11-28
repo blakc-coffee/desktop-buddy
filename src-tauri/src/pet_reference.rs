@@ -182,6 +182,11 @@ unsafe fn draw_reference_pet(canvas: &Canvas, pet: Appearance) -> bool {
     std::ptr::copy_nonoverlapping(sprite.pixels.as_ptr(), bits.cast(), sprite.pixels.len());
     let old = SelectObject(source_dc, bitmap.into());
     let [x, y, w, h] = sprite.destination();
+    // Shrinking ~700 px art to ~115 px: HALFTONE averages source pixels instead of skipping them,
+    // which removes the jagged, pixelated edges. Transparent (black) pixels blend into a dark rim,
+    // which reads as the art's own outline.
+    let previous_mode = SetStretchBltMode(canvas.dc, HALFTONE);
+    let _ = SetBrushOrgEx(canvas.dc, 0, 0, None);
     // The existing world transform supplies context-specific lean, bounce and
     // scaling. TransparentBlt preserves the approved pixels and dark details.
     let success = TransparentBlt(
@@ -198,6 +203,7 @@ unsafe fn draw_reference_pet(canvas: &Canvas, pet: Appearance) -> bool {
         0,
     )
     .as_bool();
+    SetStretchBltMode(canvas.dc, STRETCH_BLT_MODE(previous_mode));
     SelectObject(source_dc, old);
     let _ = DeleteObject(bitmap.into());
     let _ = DeleteDC(source_dc);
