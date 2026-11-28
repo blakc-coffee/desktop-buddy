@@ -694,3 +694,27 @@ test("settings pick the hotkey and copy diagnostics", async ({ page }) => {
   expect(calls.some((call: any) => call.command === "set_hotkey" && call.args.keys === "Alt+Shift+K")).toBe(true);
   expect(calls.some((call: any) => call.command === "diagnostics")).toBe(true);
 });
+
+test("focus page picks apps and sites to block and starts a session", async ({ page }) => {
+  await installFixture(page);
+  await page.goto("/");
+  await go(page, "Focus");
+  const calls = () => page.evaluate(() => (window as any).fixtureCalls);
+  await expect(page.getByRole("checkbox", { name: "Block Discord" })).toBeChecked();
+  await page.getByRole("checkbox", { name: "Block Code" }).check();
+  await page.getByRole("textbox", { name: "Website to block" }).fill("https://www.instagram.com/reels");
+  await page.getByRole("button", { name: "Add site" }).click();
+  await page.getByRole("button", { name: "Add Games set" }).click();
+  await page.getByRole("button", { name: "Allow list" }).click();
+  await expect(page.getByRole("checkbox", { name: "Allow Code" })).toBeChecked();
+  await page.getByRole("button", { name: "Start 25 min focus" }).click();
+  const all = await calls();
+  const saves = all.filter((c: any) => c.command === "save_focus").map((c: any) => c.args.rules);
+  expect(saves.some((r: any) => r.apps.includes("code.exe"))).toBe(true);
+  expect(saves.some((r: any) => r.sites.includes("https://www.instagram.com/reels"))).toBe(true);
+  expect(saves.at(-1).mode).toBe("allow");
+  expect(all.some((c: any) => c.command === "focus_quick_set" && c.args.name === "games")).toBe(true);
+  expect(all.some((c: any) => c.command === "start_focus_session" && c.args.minutes === 25)).toBe(true);
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations).toEqual([]);
+});

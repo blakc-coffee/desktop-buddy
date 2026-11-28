@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import FocusPage from "./FocusPage";
 import { call, native, previewReconcile } from "./bridge";
 import {
   emptyItem,
@@ -46,6 +47,7 @@ const paths: Record<string, string> = {
   Codex: "M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16",
   Cat: "M4 10L3 3l6 4a9 9 0 0 1 6 0l6-4-1 7v5c0 5-16 5-16 0zM8 12h.01M16 12h.01M10 15l2 2 2-2M1 15h5M18 15h5",
   Activity: "M3 12h4l3-8 4 16 3-8h4",
+  Focus: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 12h.01",
   Tasks: "M9 5h12M9 12h12M9 19h12M3 5h.01M3 12h.01M3 19h.01",
   Projects: "M3 7V5h6l2 2h10v13H3z",
   Shelf: "M4 4h16v16H4zM4 12h16M9 4v8",
@@ -623,6 +625,7 @@ export default function App() {
           {(
             [
               "Activity",
+              "Focus",
               "Projects",
               "Shelf",
               "Codex",
@@ -1379,6 +1382,7 @@ export default function App() {
                   ))}
                 </>
               )}
+              {page === "Focus" && <FocusPage />}
               {page === "Music" && (
                 <>
                   <div className="music-intro">

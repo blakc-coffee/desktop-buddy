@@ -133,6 +133,15 @@ export async function installFixture(
             quietMode: !!root.fixtureQuiet,
             focusId: empty ? "" : "t1",
           };
+        if (command === "focus_settings")
+          return root.fixtureFocus || (root.fixtureFocus = { mode: "block", apps: ["discord.exe"], sites: ["youtube.com"] });
+        if (command === "focus_apps")
+          return [
+            { exe: "code.exe", name: "Code" },
+            { exe: "discord.exe", name: "Discord" },
+          ];
+        if (command === "save_focus") return (root.fixtureFocus = args.rules);
+        if (command === "focus_quick_set") return root.fixtureFocus;
         if (command === "plugin:window|close") return null;
         if (command === "bubble_dismiss" || command === "ai_prepare") return null;
         if (command === "bubble_followup") return null;
