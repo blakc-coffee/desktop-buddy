@@ -67,6 +67,12 @@ pub fn focus_active(items: &[Item]) -> bool {
     items.iter().any(|i| i.kind == "timer" && i.state == "running" && i.source == "focus")
 }
 
+/// When the latest running focus timer ends (epoch ms), so site blocks lift on time even if
+/// Buddy quits while focus is on.
+pub fn focus_until(items: &[Item]) -> i64 {
+    items.iter().filter(|i| i.kind == "timer" && i.state == "running" && i.source == "focus").map(|i| i.due_at).max().unwrap_or(0)
+}
+
 /// Ready-made lists, in the spirit of other blockers' categories.
 pub fn quick_set(name: &str) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
     match name {
@@ -111,7 +117,7 @@ pub fn refresh(db: &rusqlite::Connection, items: &[Item]) {
             let _ = std::fs::create_dir_all(folder);
             let _ = crate::browser_protocol::atomic(
                 &folder.join("focus.json"),
-                &serde_json::json!({"active": on, "sites": rules.sites, "updatedAt": crate::browser_protocol::now()}),
+                &serde_json::json!({"active": on, "until": focus_until(items), "sites": rules.sites, "updatedAt": crate::browser_protocol::now()}),
             );
         }
     }
@@ -238,6 +244,12 @@ mod tests {
         assert!(!focus_active(&[]));
     }
 
+    #[test]
+    fn focus_ends_when_the_latest_focus_timer_is_due() {
+        let timer = |state: &str, due: i64| Item { kind: "timer".into(), state: state.into(), source: "focus".into(), due_at: due, ..Default::default() };
+        assert_eq!(focus_until(&[timer("running", 500), timer("running", 900), timer("paused", 5000)]), 900);
+        assert_eq!(focus_until(&[]), 0);
+    }
     #[test]
     fn quick_sets_add_apps_and_sites() {
         let (apps, sites) = quick_set("social").unwrap();

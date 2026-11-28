@@ -18,12 +18,19 @@ fn run() -> Result<(), String> {
     if id.len() != 32 || !id.bytes().all(|byte| (b'a'..=b'p').contains(&byte)) {
         return Err("Invalid extension identity.".into());
     }
+    let first = protocol::read_frame(&mut io::stdin().lock()).map_err(|error| error.to_string())?;
+    if first["type"] == "focus" {
+        let reply = protocol::focus_reply(&protocol::focus_file()?, protocol::now());
+        return protocol::write_frame(&mut io::stdout().lock(), &reply).map_err(|error| error.to_string());
+    }
     let root = protocol::root()?;
     std::fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     let session = format!("session-{}-{}", protocol::now(), std::process::id());
     let folder = root.join(&session);
     std::fs::create_dir(&folder).map_err(|error| error.to_string())?;
     let (tx, rx) = mpsc::sync_channel(8);
+    // The page connection's first message (its "ready") was read above; deliver it first.
+    let _ = tx.send(Some(first));
     std::thread::spawn(move || {
         let mut input = io::stdin().lock();
         loop {

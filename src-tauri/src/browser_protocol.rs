@@ -88,3 +88,34 @@ mod tests {
         }
     }
 }
+
+/// Where Buddy publishes focus rules for the browser helper (next to the browser-fill folder).
+pub fn focus_file() -> Result<PathBuf, String> {
+    Ok(root()?.parent().ok_or("No data folder.")?.join("focus.json"))
+}
+/// The helper's answer to the extension: sites to block, only while focus is on and not yet due.
+#[allow(dead_code)] // used by the browser helper binary and tests, not the app
+pub fn focus_reply(file: &Path, now: u64) -> Value {
+    let saved = read(file).unwrap_or(Value::Null);
+    let until = saved["until"].as_u64().unwrap_or(0);
+    let active = saved["active"].as_bool() == Some(true) && until > now;
+    let sites = if active { saved["sites"].clone() } else { serde_json::json!([]) };
+    serde_json::json!({"type": "focus", "active": active, "until": until, "sites": sites})
+}
+
+#[cfg(test)]
+mod focus_reply_tests {
+    use super::*;
+    #[test]
+    fn stale_or_missing_focus_files_block_nothing() {
+        let dir = std::env::temp_dir().join(format!("buddy-focus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("focus.json");
+        assert_eq!(focus_reply(&file, 1000)["active"], false);
+        atomic(&file, &serde_json::json!({"active": true, "until": 2000, "sites": ["youtube.com"]})).unwrap();
+        assert_eq!(focus_reply(&file, 1000)["active"], true);
+        assert_eq!(focus_reply(&file, 1000)["sites"][0], "youtube.com");
+        assert_eq!(focus_reply(&file, 2001)["active"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
