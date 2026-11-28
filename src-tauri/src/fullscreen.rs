@@ -66,9 +66,25 @@ unsafe fn check() {
     }
 }
 
+/// During focus, a blocked app that comes to the front is minimized and the pet nudges.
+pub fn enforce_focus(hwnd: HWND) {
+    if !crate::focus::active() {
+        return;
+    }
+    let Some(exe) = crate::focus::window_exe(hwnd) else { return };
+    if crate::focus::minimize_for(&exe) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_MINIMIZE);
+        }
+        if let Some(app) = APP.get() {
+            crate::pet::cue(app, crate::pet_art::Cue::AgentAttention);
+        }
+    }
+}
 unsafe extern "system" fn changed(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
     if event == EVENT_SYSTEM_FOREGROUND {
         follow(hwnd);
+        enforce_focus(hwnd);
     } else if object != OBJID_WINDOW.0 || child != 0 || hwnd != GetForegroundWindow() {
         // Carets, cursors and child windows of the foreground app move constantly; only its frame counts.
         return;

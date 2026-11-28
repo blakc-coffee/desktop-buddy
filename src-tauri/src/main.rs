@@ -18,6 +18,7 @@ mod chat_bubble;
 mod chat_agent;
 mod diag;
 mod fullscreen;
+mod focus;
 mod claude_chat;
 mod screen_region;
 mod menu_theme;
@@ -195,6 +196,14 @@ fn get(db: &Connection, id: &str) -> Result<Item, String> {
     serde_json::from_str(&raw).map_err(err)
 }
 fn changed(app: &tauri::AppHandle, c: &Core) {
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let core = handle.state::<Shared>();
+        let Ok(db) = core.db.lock() else { return };
+        if let Ok(items) = rows(&db) {
+            focus::refresh(&db, &items);
+        }
+    });
     if let Ok(mut r) = c.revision.lock() {
         *r += 1;
         c.wake.notify_all();
@@ -353,7 +362,7 @@ pub(crate) fn focus_timer(app: &tauri::AppHandle, id: String) -> Result<(), Stri
     if todo.kind != "todo" {
         return Err("Only a todo can start a focus timer.".into());
     }
-    start_timer_in(&db, todo.title, 25, todo.project_id, Some(id), &core.run)?;
+    start_timer_in(&db, todo.title, 25, todo.project_id, Some(id), &core.run, true)?;
     drop(db);
     changed(app, &core);
     pet::cue(app, pet_art::Cue::FocusStart);
@@ -547,7 +556,7 @@ fn start_timer(
     project_id: String,
 ) -> Result<(), String> {
     let db = core.db.lock().map_err(err)?;
-    start_timer_in(&db, title, minutes, project_id, None, &core.run)?;
+    start_timer_in(&db, title, minutes, project_id, None, &core.run, false)?;
     drop(db);
     changed(&app, &core);
     pet::cue(&app, pet_art::Cue::FocusStart);
@@ -560,6 +569,7 @@ fn start_timer_in(
     project_id: String,
     parent_id: Option<String>,
     run: &str,
+    focus: bool,
 ) -> Result<(), String> {
     if minutes == 0 || minutes > 1440 || title.len() > 240 {
         return Err("Timer duration must be 1–1440 minutes.".into());
@@ -594,9 +604,54 @@ fn start_timer_in(
         state: "running".into(),
         project_id,
         parent_id: parent_id.unwrap_or_default(),
+        // Focus timers switch focus mode on while they run; plain /t timers do not.
+        source: if focus { "focus".into() } else { String::new() },
         ..Default::default()
     };
     put(db, &i)
+}
+/// A focus session of `minutes` from the clock, the Focus page or a preset. Replaces nothing.
+pub(crate) fn focus_minutes(app: &tauri::AppHandle, minutes: u32) -> Result<(), String> {
+    let core = app.state::<Shared>();
+    let db = core.db.lock().map_err(err)?;
+    start_timer_in(&db, "Focus session".into(), minutes, String::new(), None, &core.run, true)?;
+    drop(db);
+    changed(app, &core);
+    pet::cue(app, pet_art::Cue::FocusStart);
+    Ok(())
+}
+#[tauri::command]
+fn focus_settings(core: tauri::State<Shared>) -> Result<focus::FocusRules, String> {
+    Ok(focus::load(&*core.db.lock().map_err(err)?))
+}
+#[tauri::command]
+fn save_focus(app: tauri::AppHandle, core: tauri::State<Shared>, rules: focus::FocusRules) -> Result<focus::FocusRules, String> {
+    let rules = focus::normalize(rules);
+    focus::store(&*core.db.lock().map_err(err)?, &rules)?;
+    changed(&app, &core);
+    Ok(rules)
+}
+#[tauri::command]
+fn focus_apps(core: tauri::State<Shared>) -> Result<Vec<focus::FocusApp>, String> {
+    let saved = focus::load(&*core.db.lock().map_err(err)?).apps;
+    Ok(focus::apps_on_screen(&saved))
+}
+#[tauri::command]
+fn focus_quick_set(app: tauri::AppHandle, core: tauri::State<Shared>, name: String) -> Result<focus::FocusRules, String> {
+    let (apps, sites) = focus::quick_set(&name).ok_or("Unknown quick set.")?;
+    let db = core.db.lock().map_err(err)?;
+    let mut rules = focus::load(&db);
+    rules.apps.extend(apps.into_iter().map(String::from));
+    rules.sites.extend(sites.into_iter().map(String::from));
+    let rules = focus::normalize(rules);
+    focus::store(&db, &rules)?;
+    drop(db);
+    changed(&app, &core);
+    Ok(rules)
+}
+#[tauri::command]
+fn start_focus_session(app: tauri::AppHandle, minutes: u32) -> Result<(), String> {
+    focus_minutes(&app, minutes)
 }
 #[tauri::command]
 fn timer_action(
@@ -1157,6 +1212,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             pin_recent,
+            focus_settings,
+            save_focus,
+            focus_apps,
+            focus_quick_set,
+            start_focus_session,
             set_hotkey,
             diagnostics,
             todo_open,
@@ -1311,6 +1371,7 @@ fn main() {
                     app.manage(control);
                     pet::greet_later(app.handle().clone());
                     fullscreen::install(app.handle().clone());
+                    changed(app.handle(), &app.state::<Shared>());
                 }
                 Err(e) => {
                     let open = MenuItem::with_id(app, "recovery-open", "Open Desktop Buddy", true, None::<&str>)?;
@@ -1488,7 +1549,7 @@ mod storage_tests {
     #[test]
     fn start_focus_links_the_timer() {
         let db = database();
-        start_timer_in(&db, "Essay".into(), 25, String::new(), Some("t1".into()), "run").unwrap();
+        start_timer_in(&db, "Essay".into(), 25, String::new(), Some("t1".into()), "run", true).unwrap();
         let timer = rows(&db).unwrap().into_iter().find(|i| i.kind == "timer").unwrap();
         assert_eq!(timer.parent_id, "t1");
         assert_eq!(timer.duration_ms, 1_500_000);

@@ -1057,7 +1057,7 @@ unsafe fn clock_menu(hwnd: HWND, at: POINT) {
     if let Some(minutes) = clock_menu_minutes(chosen) {
         // One clock, one timer: a new length replaces the one that is running.
         stop(&app);
-        let _ = crate::apply_command(&app, crate::commands::Command::Timer { minutes, title: "Focus session".into() });
+        let _ = crate::focus_minutes(&app, minutes);
     } else if chosen == 105 {
         crate::bar::open_with(&app, hwnd, "/t ");
     } else if chosen == 106 {
@@ -1476,7 +1476,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         if let Some(timer) = timer {
                             change_pet_timer(app, timer);
                         } else if clock {
-                            let _ = crate::apply_command(&app, crate::commands::Command::Timer { minutes: 25, title: "Focus session".into() });
+                            let _ = crate::focus_minutes(&app, 25);
                         } else if paw {
                             show_todos(&app, hwnd);
                         } else {
