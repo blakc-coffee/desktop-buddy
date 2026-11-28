@@ -171,6 +171,31 @@ fn get<T>(f: impl FnOnce(&Bar) -> T) -> Option<T> {
 fn change<T>(f: impl FnOnce(&mut Bar) -> T) -> Option<T> {
     BAR.with(|s| s.borrow_mut().as_mut().map(f))
 }
+/// The bar is Kitty speaking: a cream speech bubble whose tail points at the pet.
+const TAIL: i32 = 12;
+const TAIL_MARGIN: i32 = 30;
+static TAIL_TOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static TAIL_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(250);
+/// Where the tail sits along the bubble (logical px from its left edge): under the pet's centre,
+/// kept clear of the rounded corners.
+fn tail_x(pet_center: i32, bar_left: i32, bar_width: i32) -> i32 {
+    (pet_center - bar_left).clamp(TAIL_MARGIN, (bar_width - TAIL_MARGIN).max(TAIL_MARGIN))
+}
+/// Fixed bubble colours: the bar reads as Kitty's speech whichever pet is chosen.
+pub(crate) fn bubble_palette() -> crate::pet_art::Palette {
+    use crate::pet_art::rgb;
+    crate::pet_art::Palette {
+        surface: rgb(255, 243, 226),
+        ink: rgb(90, 58, 36),
+        accent: rgb(212, 135, 78),
+        outline: rgb(232, 200, 166),
+        selection: rgb(251, 227, 198),
+    }
+}
+/// Logical offset of the bubble body: the tail takes the top strip when Kitty is above the bar.
+fn body_top() -> i32 {
+    if TAIL_TOP.load(std::sync::atomic::Ordering::Relaxed) { TAIL } else { 0 }
+}
 /// The input line: a paw mark on the left, the typing area, and a "/ commands" hint on the right.
 const PET_SLOT: i32 = 46;
 const HINT_WIDTH: i32 = 92;
@@ -1027,7 +1052,7 @@ unsafe fn layout(hwnd: HWND) {
     let height = HEIGHT + rows as i32 * ROW_HEIGHT + if rows > 0 { FOOTER } else { 0 };
     let pet_dpi = GetDpiForWindow(pet).max(96) as i32;
     let width = if file_search { FILE_WIDTH } else { WIDTH };
-    if rect.bottom != height * pet_dpi / 96 || rect.right != fitted_width(pet, width) {
+    if rect.bottom != (height + TAIL) * pet_dpi / 96 || rect.right != fitted_width(pet, width) {
         position(hwnd, pet, width, height);
         let _ = GetClientRect(hwnd, &mut rect);
         let _ = InvalidateRect(Some(hwnd), None, true);
@@ -1043,7 +1068,7 @@ unsafe fn layout(hwnd: HWND) {
         edit,
         None,
         start,
-        s(15),
+        s(15 + body_top()),
         (end - start - status_width).max(1),
         s(26),
         SWP_NOZORDER,
@@ -1052,7 +1077,7 @@ unsafe fn layout(hwnd: HWND) {
         status,
         None,
         end - status_width + s(8),
-        s(19),
+        s(19 + body_top()),
         (status_width - s(8)).max(1),
         s(20),
         SWP_NOZORDER,
@@ -1222,7 +1247,13 @@ unsafe fn paint(hwnd: HWND) {
     let dpi = GetDpiForWindow(hwnd).max(96) as i32;
     let mut rect = RECT::default();
     let _ = GetClientRect(hwnd, &mut rect);
-    let palette = pet::appearance().palette();
+    let palette = bubble_palette();
+    let s = |v: i32| v * dpi / 96;
+    let full = rect;
+    let top = s(body_top());
+    rect.bottom -= s(TAIL);
+    let saved = SaveDC(dc);
+    let _ = SetViewportOrgEx(dc, 0, top, None);
     get(|bar| {
         render_bar(
             dc,
@@ -1237,6 +1268,8 @@ unsafe fn paint(hwnd: HWND) {
         );
         render_header(dc, rect, dpi as u32, palette, GetWindowTextLengthW(bar.edit) == 0);
     });
+    let _ = RestoreDC(dc, saved);
+    draw_tail(dc, full, top, dpi, palette);
     let _ = EndPaint(hwnd, &paint);
 }
 /// Blends `a` toward `b` by `t`/255. GDI text has no alpha, so muted ink is precomputed per paint.
@@ -1278,6 +1311,31 @@ unsafe fn text(dc: HDC, value: &str, mut bounds: RECT, color: COLORREF, flags: D
 }
 /// "Ledger" layout: type carries the hierarchy, a single accent rule marks the selection,
 /// locations sit right-aligned in monospace, and a key-hint strip closes the list.
+/// The speech-bubble tail, filled in bubble cream with outlined sides, toward the pet.
+unsafe fn draw_tail(dc: HDC, full: RECT, top: i32, dpi: i32, palette: crate::pet_art::Palette) {
+    let s = |v: i32| v * dpi / 96;
+    let tip_x = s(TAIL_X.load(std::sync::atomic::Ordering::Relaxed));
+    let on_top = top > 0;
+    let (base_y, tip_y) = if on_top { (top + s(1), 0) } else { (full.bottom - s(TAIL) - s(1), full.bottom - 1) };
+    let points = [
+        POINT { x: tip_x - s(11), y: base_y },
+        POINT { x: tip_x, y: tip_y },
+        POINT { x: tip_x + s(11), y: base_y },
+    ];
+    let brush = CreateSolidBrush(palette.surface);
+    let old_brush = SelectObject(dc, brush.into());
+    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    let _ = Polygon(dc, &points);
+    let pen = CreatePen(PS_SOLID, s(1).max(1), palette.outline);
+    SelectObject(dc, pen.into());
+    let _ = MoveToEx(dc, points[0].x, points[0].y, None);
+    let _ = LineTo(dc, points[1].x, points[1].y);
+    let _ = LineTo(dc, points[2].x, points[2].y);
+    SelectObject(dc, old_pen);
+    SelectObject(dc, old_brush);
+    let _ = DeleteObject(pen.into());
+    let _ = DeleteObject(brush.into());
+}
 unsafe fn render_header(
     dc: HDC,
     rect: RECT,
@@ -1336,7 +1394,7 @@ unsafe fn render_bar(
     let _ = FillRect(dc, &rect, surface);
     let old_brush = SelectObject(dc, surface.into());
     let old_pen = SelectObject(dc, outline.into());
-    let _ = RoundRect(dc, 0, 0, rect.right, rect.bottom, scale(10), scale(10));
+    let _ = RoundRect(dc, 0, 0, rect.right, rect.bottom, scale(36), scale(36));
     SelectObject(dc, old_brush);
     SelectObject(dc, old_pen);
     let _ = DeleteObject(outline.into());
@@ -1366,6 +1424,13 @@ unsafe fn render_bar(
         let row = RECT { left, top, right, bottom: top + scale(ROW_HEIGHT) };
         let chosen = index == selected;
         if chosen {
+            let fill = CreateSolidBrush(palette.selection);
+            let old_fill = SelectObject(dc, fill.into());
+            let old_line = SelectObject(dc, GetStockObject(NULL_PEN));
+            let _ = RoundRect(dc, scale(8), row.top + scale(3), rect.right - scale(8), row.bottom - scale(3), scale(14), scale(14));
+            SelectObject(dc, old_line);
+            SelectObject(dc, old_fill);
+            let _ = DeleteObject(fill.into());
             let mark = CreateSolidBrush(palette.accent);
             let bar = RECT {
                 left: 1,
@@ -1456,7 +1521,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONUP => {
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-            let y = (lp.0 >> 16) as i16 as i32 * 96 / dpi;
+            let y = (lp.0 >> 16) as i16 as i32 * 96 / dpi - body_top();
             if y >= HEIGHT
                 && change(|bar| {
                     let visible_rows = bar.visible_rows();
@@ -1495,7 +1560,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
             let dc = HDC(wp.0 as _);
-            let palette = pet::appearance().palette();
+            let palette = bubble_palette();
             SetTextColor(
                 dc,
                 if msg == WM_CTLCOLORSTATIC {
@@ -1588,10 +1653,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_SIZE => {
             let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-            let radius = 22 * dpi / 96;
+            let s = |v: i32| v * dpi / 96;
+            let radius = s(36);
             let mut rect = RECT::default();
             let _ = GetClientRect(hwnd, &mut rect);
-            let region = CreateRoundRectRgn(0, 0, rect.right, rect.bottom, radius, radius);
+            let (top, tail) = (s(body_top()), s(TAIL));
+            let region = CreateRoundRectRgn(0, top, rect.right + 1, top + rect.bottom - tail + 1, radius, radius);
+            let tip_x = s(TAIL_X.load(std::sync::atomic::Ordering::Relaxed));
+            let (base_y, tip_y) = if body_top() > 0 { (top + 1, 0) } else { (rect.bottom - tail - 1, rect.bottom) };
+            let points = [
+                POINT { x: tip_x - s(11), y: base_y },
+                POINT { x: tip_x, y: tip_y },
+                POINT { x: tip_x + s(11), y: base_y },
+            ];
+            let triangle = CreatePolygonRgn(&points, WINDING);
+            let _ = CombineRgn(Some(region), Some(region), Some(triangle), RGN_OR);
+            let _ = DeleteObject(triangle.into());
             if SetWindowRgn(hwnd, Some(region), true) == 0 {
                 let _ = DeleteObject(region.into());
             }
@@ -1813,15 +1890,17 @@ unsafe fn position(hwnd: HWND, pet: HWND, width: i32, height: i32) {
     let mut anchor = RECT::default();
     let _ = GetWindowRect(pet, &mut anchor);
     let dpi = GetDpiForWindow(pet).max(96) as i32;
-    let height = height * dpi / 96;
+    let height = (height + TAIL) * dpi / 96;
     let r = work_area(pet);
     let width = fitted_width(pet, width);
     let x = ((anchor.left + anchor.right - width) / 2).clamp(r.left, (r.right - width).max(r.left));
-    let y = if anchor.bottom + 6 + height <= r.bottom {
-        anchor.bottom + 6
-    } else {
-        (anchor.top - height - 6).max(r.top)
-    };
+    let below = anchor.bottom + 2 + height <= r.bottom;
+    let y = if below { anchor.bottom + 2 } else { (anchor.top - height - 2).max(r.top) };
+    TAIL_TOP.store(below, std::sync::atomic::Ordering::Relaxed);
+    TAIL_X.store(
+        tail_x((anchor.left + anchor.right) / 2, x, width) * 96 / dpi,
+        std::sync::atomic::Ordering::Relaxed,
+    );
     let _ = SetWindowPos(
         hwnd,
         Some(HWND_TOPMOST),
@@ -1836,6 +1915,65 @@ unsafe fn position(hwnd: HWND, pet: HWND, width: i32, height: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn render_speech_bubble_with_its_tail() {
+        unsafe {
+            let dpi = 144;
+            let s = |v: i32| v * dpi / 96;
+            let rows = vec![
+                ("Reminder at 5:00 pm  ·  call Saran".to_string(), Action::Tools),
+                ("Project notes.pdf  ·  pdf file  ·  C:/Study".to_string(), Action::OpenFile("notes.pdf".into())),
+            ];
+            let (width, height) = (s(WIDTH), s(HEIGHT + ROW_HEIGHT * 2 + FOOTER + TAIL));
+            let dc = CreateCompatibleDC(None);
+            let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(dc, bitmap.into());
+            let back = CreateSolidBrush(crate::pet_art::rgb(23, 20, 18));
+            FillRect(dc, &RECT { left: 0, top: 0, right: width, bottom: height }, back);
+            let _ = DeleteObject(back.into());
+            TAIL_TOP.store(true, std::sync::atomic::Ordering::Relaxed);
+            TAIL_X.store(380, std::sync::atomic::Ordering::Relaxed);
+            let palette = bubble_palette();
+            let full = RECT { left: 0, top: 0, right: width, bottom: height };
+            let top = s(TAIL);
+            let body = RECT { left: 0, top: 0, right: width, bottom: height - top };
+            let saved = SaveDC(dc);
+            let _ = SetViewportOrgEx(dc, 0, top, None);
+            render_bar(dc, body, dpi as u32, palette, &rows, 0, 5, true, "claude · ready");
+            render_header(dc, body, dpi as u32, palette, true);
+            let _ = RestoreDC(dc, saved);
+            draw_tail(dc, full, top, dpi, palette);
+            let pixels = std::slice::from_raw_parts(bits as *const u32, (width * height) as usize);
+            let cream = (255u32 << 16) | (243 << 8) | 226;
+            assert!(pixels.iter().filter(|p| **p & 0xffffff == cream).count() > 1000);
+            if let Some(path) = std::env::var_os("BUDDY_BUBBLE_PREVIEW") {
+                let rgb: Vec<u8> = pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
+                let mut out = Vec::new();
+                {
+                    let mut encoder = png::Encoder::new(&mut out, width as u32, height as u32);
+                    encoder.set_color(png::ColorType::Rgb);
+                    encoder.set_depth(png::BitDepth::Eight);
+                    encoder.write_header().unwrap().write_image_data(&rgb).unwrap();
+                }
+                std::fs::write(path, out).unwrap();
+            }
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+        }
+    }
+    #[test]
+    fn tail_points_at_the_pet_but_stays_on_the_bubble() {
+        // Pet centred over the middle of a 500-wide bar that starts at x=100.
+        assert_eq!(tail_x(350, 100, 500), 250);
+        // Pet far to the left or right: the tail stops short of the rounded corners.
+        assert_eq!(tail_x(0, 100, 500), TAIL_MARGIN);
+        assert_eq!(tail_x(2000, 100, 500), 500 - TAIL_MARGIN);
+        let bubble = bubble_palette();
+        assert_ne!(bubble.surface, bubble.ink);
+    }
     #[test]
     fn agent_rows_mark_status() {
         use crate::chat_agent::Agent;
