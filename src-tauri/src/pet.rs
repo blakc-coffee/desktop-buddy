@@ -882,8 +882,8 @@ fn read_indicators(app: &tauri::AppHandle) -> Indicators {
 
 unsafe fn update_countdown_tick(hwnd: HWND, indicators: &Indicators) {
     let _ = KillTimer(Some(hwnd), COUNTDOWN_TIMER);
-    if IsWindowVisible(hwnd).as_bool() && indicators.is_counting() {
-        let _ = SetTimer(Some(hwnd), COUNTDOWN_TIMER, 1000, None);
+    if IsWindowVisible(hwnd).as_bool() {
+        let _ = SetTimer(Some(hwnd), COUNTDOWN_TIMER, if indicators.is_counting() { 1000 } else { 60_000 }, None);
     }
 }
 
@@ -900,9 +900,6 @@ fn countdown_label(seconds: u64) -> String {
     }
 }
 
-fn timer_bounds(has_files: bool) -> RECT {
-    RECT { left: if has_files { 51 } else { 9 }, top: 111, right: 119, bottom: 132 }
-}
 
 const TODO_BOUNDS: RECT = RECT { left: 3, top: 3, right: 47, bottom: 31 };
 const NOTICE_BOUNDS: RECT = RECT { left: 9, top: 91, right: 119, bottom: 109 };
@@ -939,46 +936,133 @@ unsafe fn badge(dc: HDC, mut rect: RECT, label: &str, surface: COLORREF, ink: CO
 }
 /// Floor fuse: a surface plate under the pet whose top edge burns down as the timer runs.
 /// The plate is needed because the window is colour-keyed black, so bare text would fringe.
-/// The floor fuse: a burning line and the time left, centred. No task name, so it reads at a glance.
-unsafe fn draw_timer(dc: HDC, rect: RECT, left: u64, total: u64, running: bool,
-    palette: pet_art::Palette, quiet: bool) {
-    let mix = crate::bar::mix;
-    let fill_rect = |area: RECT, color: COLORREF| {
+/// A small twin-bell alarm clock at the pet's feet. Idle, its hands show the time of day; with a
+/// timer, an accent wedge shows the time left and the number sits underneath in a bigger font.
+const CLOCK_CENTER: (i32, i32) = (110, 102);
+const CLOCK_R: i32 = 9;
+/// Click and right-click area: the clock and the number under it.
+const CLOCK_BOUNDS: RECT = RECT { left: 82, top: 88, right: 127, bottom: 135 };
+
+/// End of a hand `len` long, `turn` of a full circle clockwise from 12 o'clock.
+fn hand_end(center: (i32, i32), len: i32, turn: f32) -> (i32, i32) {
+    let angle = turn * std::f32::consts::TAU;
+    (center.0 + (len as f32 * angle.sin()).round() as i32, center.1 - (len as f32 * angle.cos()).round() as i32)
+}
+/// Share of the timer left, in 1% steps so the wedge only moves when it visibly would.
+fn left_fraction(left: u64, total: u64) -> f32 {
+    if total == 0 {
+        return 0.0;
+    }
+    (left.min(total) as f32 / total as f32 * 100.0).round() / 100.0
+}
+fn clock_menu_minutes(id: usize) -> Option<u32> {
+    match id {
+        101 => Some(5),
+        102 => Some(15),
+        103 => Some(25),
+        104 => Some(50),
+        _ => None,
+    }
+}
+unsafe fn draw_clock(dc: HDC, timer: Option<(u64, u64, bool)>, minute_of_day: u32, palette: pet_art::Palette) {
+    let (cx, cy) = CLOCK_CENTER;
+    let r = CLOCK_R;
+    let paused = matches!(timer, Some((_, _, false)));
+    let brass = if paused { pet_art::rgb(143, 123, 109) } else { pet_art::rgb(201, 138, 60) };
+    let face = if paused { pet_art::rgb(233, 225, 214) } else { pet_art::rgb(255, 246, 234) };
+    let ink = pet_art::rgb(58, 38, 24);
+    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    let blob = |l: i32, t: i32, rr: i32, b: i32, color: COLORREF| {
         let brush = CreateSolidBrush(color);
-        FillRect(dc, &area, brush);
+        let old = SelectObject(dc, brush.into());
+        let _ = Ellipse(dc, l, t, rr, b);
+        SelectObject(dc, old);
         let _ = DeleteObject(brush.into());
     };
-    let plate = CreateSolidBrush(palette.surface);
-    let old_brush = SelectObject(dc, plate.into());
-    let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-    let _ = RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, 8, 8);
-    let (start, end, y) = (rect.left + 6, rect.right - 6, rect.top + 3);
-    fill_rect(RECT { left: start, top: y, right: end, bottom: y + 2 }, mix(palette.surface, palette.ink, 64));
-    let burned = start + ((end - start) as u64 * left.min(total) / total.max(1)) as i32;
-    let fuse = if running { palette.accent } else { mix(palette.surface, palette.ink, 140) };
-    fill_rect(RECT { left: start, top: y, right: burned, bottom: y + 2 }, fuse);
-    if running && !quiet {
-        // The 1 s countdown repaint alternates the spark size, so the glow flickers for free.
-        let radius = if left % 2 == 0 { 3 } else { 2 };
-        let spark = CreateSolidBrush(palette.accent);
-        SelectObject(dc, spark.into());
-        let _ = Ellipse(dc, burned - radius, y + 1 - radius, burned + radius + 1, y + 2 + radius);
-        let core = CreateSolidBrush(mix(palette.accent, COLORREF(0x00FF_FFFF), 150));
-        SelectObject(dc, core.into());
-        let _ = Ellipse(dc, burned - 1, y, burned + 2, y + 3);
-        SelectObject(dc, plate.into());
-        let _ = DeleteObject(spark.into());
-        let _ = DeleteObject(core.into());
+    let line = |from: (i32, i32), to: (i32, i32), width: i32, color: COLORREF| {
+        let pen = CreatePen(PS_SOLID, width, color);
+        let old = SelectObject(dc, pen.into());
+        let _ = MoveToEx(dc, from.0, from.1, None);
+        let _ = LineTo(dc, to.0, to.1);
+        SelectObject(dc, old);
+        let _ = DeleteObject(pen.into());
+    };
+    // Bells, legs, body, face.
+    blob(cx - r - 2, cy - r - 4, cx - r + 6, cy - r + 3, brass);
+    blob(cx + r - 5, cy - r - 4, cx + r + 3, cy - r + 3, brass);
+    line((cx - 5, cy + r - 2), (cx - 8, cy + r + 4), 2, brass);
+    line((cx + 5, cy + r - 2), (cx + 8, cy + r + 4), 2, brass);
+    blob(cx - r, cy - r, cx + r + 1, cy + r + 1, brass);
+    let inner = r - 2;
+    blob(cx - inner, cy - inner, cx + inner + 1, cy + inner + 1, face);
+    match timer {
+        None => {
+            let minute = minute_of_day % 60;
+            line((cx, cy), hand_end((cx, cy), 4, (minute_of_day % 720) as f32 / 720.0), 2, ink);
+            line((cx, cy), hand_end((cx, cy), 6, minute as f32 / 60.0), 1, ink);
+        }
+        Some((left, total, running)) => {
+            let share = left_fraction(left, total);
+            let wedge = if running { palette.accent } else { pet_art::rgb(190, 176, 164) };
+            let reach = inner - 1;
+            if share >= 1.0 {
+                blob(cx - reach, cy - reach, cx + reach + 1, cy + reach + 1, wedge);
+            } else if share > 0.0 {
+                // Pie runs counter-clockwise from its first radial, so starting at the hand and
+                // ending at 12 fills exactly the clockwise share that is left.
+                let (hx, hy) = hand_end((cx, cy), reach, share);
+                let brush = CreateSolidBrush(wedge);
+                let old = SelectObject(dc, brush.into());
+                let _ = Pie(dc, cx - reach, cy - reach, cx + reach + 1, cy + reach + 1, hx, hy, cx, cy - reach);
+                SelectObject(dc, old);
+                let _ = DeleteObject(brush.into());
+            }
+            if running {
+                line((cx, cy), hand_end((cx, cy), reach, share), 2, pet_art::rgb(192, 57, 43));
+            } else {
+                line((cx - 2, cy - 3), (cx - 2, cy + 3), 2, ink);
+                line((cx + 2, cy - 3), (cx + 2, cy + 3), 2, ink);
+            }
+            // The number reads from across the desk: bigger and bolder than the old badge.
+            let font = CreateFontW(-15, 0, 0, 0, 700, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH.0 as u32, w!("Trebuchet MS"));
+            let previous = SelectObject(dc, font.into());
+            badge(dc, RECT { left: 82, top: 117, right: 127, bottom: 134 }, &countdown_label(left), palette.surface,
+                if running { palette.accent } else { palette.ink });
+            SelectObject(dc, previous);
+            let _ = DeleteObject(font.into());
+        }
     }
+    blob(cx - 1, cy - 1, cx + 2, cy + 2, ink);
     SelectObject(dc, old_pen);
-    SelectObject(dc, old_brush);
-    let _ = DeleteObject(plate.into());
-    SetBkMode(dc, TRANSPARENT);
-    let mut row = RECT { left: rect.left + 6, top: rect.top + 5, right: rect.right - 6, bottom: rect.bottom };
-    let mut time = wide(&countdown_label(left));
-    let len = time.len() - 1;
-    SetTextColor(dc, if running { palette.accent } else { mix(palette.surface, palette.ink, 170) });
-    DrawTextW(dc, &mut time[..len], &mut row, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+}
+/// Right-click on the clock: preset lengths, a custom length in the bar, or stop.
+unsafe fn clock_menu(hwnd: HWND, at: POINT) {
+    let Some((app, current)) = with_state(|s| (s.app.clone(), s.indicators.timer.as_ref().map(|t| t.id.clone()))) else { return };
+    let Ok(menu) = CreatePopupMenu() else { return };
+    for (id, label) in [(101, w!("5 min")), (102, w!("15 min")), (103, w!("25 min")), (104, w!("50 min"))] {
+        let _ = AppendMenuW(menu, MF_STRING, id, label);
+    }
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+    let _ = AppendMenuW(menu, MF_STRING, 105, w!("Custom…"));
+    if current.is_some() {
+        let _ = AppendMenuW(menu, MF_STRING, 106, w!("Stop"));
+    }
+    let chosen = crate::menu_theme::track(menu, hwnd, at.x, at.y, appearance().palette()) as usize;
+    let stop = |app: &tauri::AppHandle| {
+        if let Some(id) = current.clone() {
+            let _ = crate::remove_item(app.clone(), app.state::<Shared>(), id);
+        }
+    };
+    if let Some(minutes) = clock_menu_minutes(chosen) {
+        // One clock, one timer: a new length replaces the one that is running.
+        stop(&app);
+        let _ = crate::apply_command(&app, crate::commands::Command::Timer { minutes, title: "Focus session".into() });
+    } else if chosen == 105 {
+        crate::bar::open_with(&app, hwnd, "/t ");
+    } else if chosen == 106 {
+        stop(&app);
+    }
 }
 fn change_pet_timer(app: tauri::AppHandle, (id, action): (String, &'static str)) {
     if let Some(core) = app.try_state::<Shared>() {
@@ -1068,14 +1152,11 @@ unsafe fn paint(hwnd: HWND) {
         badge(dc, NOTICE_BOUNDS, label, palette.surface, palette.accent);
     }
     if count > 0 {
-        let compact = timer.is_some();
-        let label = if compact { count.to_string() } else { format!("{count} held") };
-        badge(dc, RECT { left: 9, top: 111, right: if compact { 48 } else { 119 }, bottom: 132 },
-            &label, palette.surface, palette.ink);
+        // The clock owns the bottom-right corner, so the held-files badge stops short of it.
+        badge(dc, RECT { left: 9, top: 111, right: 78, bottom: 132 }, &format!("{count} held"), palette.surface, palette.ink);
     }
-    if let Some((left, running, total, quiet)) = timer {
-        draw_timer(dc, timer_bounds(count > 0), left, total, running, palette, quiet);
-    }
+    draw_clock(dc, timer.map(|(left, running, total, _)| (left, total, running)),
+        (crate::local_ms_of_day() / 60_000) as u32, palette);
     if let Some(previous_font) = previous_font {
         SelectObject(dc, previous_font);
         let _ = DeleteObject(font.into());
@@ -1158,11 +1239,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_TIMER if wp.0 == COUNTDOWN_TIMER => {
-            with_state(|s| {
-                if !s.indicators.is_counting() {
-                    let _ = KillTimer(Some(hwnd), COUNTDOWN_TIMER);
-                }
-            });
+            with_state(|s| update_countdown_tick(hwnd, &s.indicators));
             let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
@@ -1389,15 +1466,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         show_drop_notice(hwnd, &message);
                         return LRESULT(0);
                     }
-                    if let Some((app, timer, paw)) = with_state(|s| {
-                        let r = timer_bounds(!s.files.is_empty());
+                    if let Some((app, timer, paw, clock)) = with_state(|s| {
+                        let r = CLOCK_BOUNDS;
                         let hit = x >= r.left && x < r.right && y >= r.top && y < r.bottom;
                         let paw = TODO_BOUNDS;
                         let hits_paw = x >= paw.left && x < paw.right && y >= paw.top && y < paw.bottom;
-                        (s.app.clone(), s.indicators.visible_timer().filter(|_| hit).map(|timer| (timer.id.clone(), timer.action())), hits_paw)
+                        (s.app.clone(), s.indicators.visible_timer().filter(|_| hit).map(|timer| (timer.id.clone(), timer.action())), hits_paw, hit)
                     }) {
                         if let Some(timer) = timer {
                             change_pet_timer(app, timer);
+                        } else if clock {
+                            let _ = crate::apply_command(&app, crate::commands::Command::Timer { minutes: 25, title: "Focus session".into() });
                         } else if paw {
                             show_todos(&app, hwnd);
                         } else {
@@ -1416,6 +1495,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             refresh_hold(hwnd);
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
+            let mut local = p;
+            let _ = ScreenToClient(hwnd, &mut local);
+            let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+            let (lx, ly) = (local.x * 96 / dpi, local.y * 96 / dpi);
+            let c = CLOCK_BOUNDS;
+            if lx >= c.left && lx < c.right && ly >= c.top && ly < c.bottom {
+                clock_menu(hwnd, p);
+                return LRESULT(0);
+            }
             if let Ok(menu) = CreatePopupMenu() {
                 let _ = AppendMenuW(menu, MF_STRING, 1, w!("Open tools"));
                 let _ = AppendMenuW(menu, MF_STRING, 3, w!("Hide pet"));
@@ -1871,6 +1959,28 @@ mod tests {
         assert!(!remove_handed_off_file(&mut files,8,8,Path::new("b.pdf")));
     }
     #[test]
+    fn clock_hands_point_from_twelve_clockwise() {
+        assert_eq!(hand_end((100, 100), 10, 0.0), (100, 90));
+        assert_eq!(hand_end((100, 100), 10, 0.25), (110, 100));
+        assert_eq!(hand_end((100, 100), 10, 0.5), (100, 110));
+        assert_eq!(left_fraction(930, 1500), 0.62);
+        assert_eq!(left_fraction(5, 0), 0.0);
+        assert_eq!(left_fraction(2000, 1500), 1.0);
+    }
+    #[test]
+    fn clock_sits_clear_of_the_todo_token_and_inside_the_window() {
+        let c = CLOCK_BOUNDS;
+        assert!(c.left >= TODO_BOUNDS.right || c.top >= TODO_BOUNDS.bottom);
+        assert!(c.right <= WIDTH && c.bottom <= HEIGHT);
+        assert!(CLOCK_R <= 10, "the clock stays small");
+    }
+    #[test]
+    fn clock_menu_ids_map_to_minutes() {
+        assert_eq!(clock_menu_minutes(101), Some(5));
+        assert_eq!(clock_menu_minutes(104), Some(50));
+        assert_eq!(clock_menu_minutes(105), None);
+    }
+    #[test]
     fn fullscreen_never_overrides_a_user_hide() {
         assert!(visible_after(true, false));
         assert!(!visible_after(true, true));
@@ -1940,9 +2050,9 @@ mod tests {
                         CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH.0 as u32, w!("Trebuchet MS"));
                     let previous = SelectObject(dc, font.into());
                     match row {
-                        0 => draw_timer(dc, timer_bounds(false), 930, 1500, true, appearance.palette(), false),
-                        1 => draw_timer(dc, timer_bounds(true), 312, 600, false, appearance.palette(), false),
-                        _ => draw_timer(dc, timer_bounds(false), 312, 600, false, appearance.palette(), true),
+                        0 => draw_clock(dc, Some((930, 1500, true)), 600, appearance.palette()),
+                        1 => draw_clock(dc, Some((312, 600, false)), 600, appearance.palette()),
+                        _ => draw_clock(dc, None, 10 * 60 + 10, appearance.palette()),
                     }
                     SelectObject(dc, previous);
                     let _ = DeleteObject(font.into());
