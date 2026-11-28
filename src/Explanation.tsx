@@ -169,18 +169,7 @@ export default function Explanation() {
     <main ref={bubble} className="explanation-bubble">
       <BubbleClose />
       <header>
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          width="26"
-          height="26"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-        >
-          <path d="M4 10 3 3l6 4h6l6-4-1 7v6c-3 6-13 6-16 0zM7 13h2m6 0h2m-6 3h2m-8-1H1m18 0h4" />
-        </svg>
-        <h1>{result?.title || "Explanation"}</h1>
+        <h1 className="sr-only">{result?.title || "Explanation"}</h1>
         {result?.explanation && (
           <button
             className="bubble-copy"

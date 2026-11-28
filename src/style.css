@@ -2370,3 +2370,5 @@ body:has(.held-preview) { min-width: 280px; }
 .todo-tag.is-running { color: var(--todo-accent, #f2b783); opacity: 1; }
 .todo-clock-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 4px; }
 .todo-clock-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }

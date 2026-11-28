@@ -316,6 +316,20 @@ pub fn screen_cancel(state: tauri::State<Arc<ScreenState>>) {
 pub fn screen_result(state: tauri::State<Arc<ScreenState>>) -> Result<Value, String> {
     Ok(state.result.lock().map_err(err)?.clone())
 }
+/// The question behind the last finished answer, so a closed bubble can be reopened.
+pub fn last_answer(app: &tauri::AppHandle) -> Option<String> {
+    let state = app.state::<Arc<ScreenState>>();
+    let result = state.result.lock().ok()?;
+    if result["busy"].as_bool() == Some(true) || result["explanation"].as_str().is_none_or(|text| text.trim().is_empty()) {
+        return None;
+    }
+    Some(result["question"].as_str().unwrap_or("").to_string())
+}
+/// Shows the last answer again, with its follow-up box, exactly as it was left.
+pub fn reopen_bubble(app: &tauri::AppHandle) {
+    app.state::<Arc<ScreenState>>().suppressed.store(false, Ordering::SeqCst);
+    show_bubble(app);
+}
 pub(crate) fn show_bubble(app: &tauri::AppHandle) {
     if app.state::<Arc<ScreenState>>().suppressed.load(Ordering::SeqCst) {return;}
     let handle = app.clone();

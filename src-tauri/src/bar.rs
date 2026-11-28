@@ -53,6 +53,7 @@ enum Action {
     Editor(String),
     Agent(crate::chat_agent::Agent),
     StartFocus(String),
+    Reopen,
     Install(crate::chat_agent::Agent),
     SignIn(crate::chat_agent::Agent),
 }
@@ -104,6 +105,16 @@ pub unsafe fn open_with(app: &tauri::AppHandle, pet: HWND, text: &str) {
     }
     fill(text);
     refresh();
+}
+/// The empty bar's one-row reminder that the last answer can come back.
+fn reopen_label(question: &str) -> String {
+    let question = question.trim();
+    if question.is_empty() {
+        return "Reopen last answer".into();
+    }
+    let short: String = question.chars().take(44).collect();
+    let more = if question.chars().count() > 44 { "…" } else { "" };
+    format!("Reopen last answer  ·  {short}{more}")
 }
 fn agent_status(app: &tauri::AppHandle) -> String {
     use crate::chat_agent::{chosen, status_label, Agent};
@@ -299,6 +310,14 @@ unsafe fn refresh() {
                 show_agents(&app);
                 return;
             }
+        }
+        if let Some(question) = get(|b| (!b.focus_prompt).then(|| b.app.clone())).flatten()
+            .and_then(|app| crate::screen_helper::last_answer(&app))
+        {
+            change(|b| b.finder = true);
+            choices(vec![(reopen_label(&question), Action::Reopen)]);
+            note("");
+            return;
         }
         choices(
             commands::suggestions("")
@@ -673,6 +692,11 @@ unsafe fn execute() {
             }
             change(|b| b.agent_status = agent_status(&app));
             Ok(format!("{} connected. Ask anything.", agent.label()))
+        }
+        Action::Reopen => {
+            hide();
+            crate::screen_helper::reopen_bubble(&app);
+            return;
         }
         Action::StartFocus(id) => crate::focus_timer(&app, id)
             .map(|_| "Focus started · 25 min".to_string()),
@@ -2007,6 +2031,12 @@ mod tests {
         assert_eq!(toggle_step(false, false), ToggleStep::Open);
         assert_eq!(toggle_step(true, true), ToggleStep::Hide);
         assert_eq!(toggle_step(true, false), ToggleStep::Raise);
+    }
+    #[test]
+    fn reopen_row_names_the_last_question() {
+        assert_eq!(reopen_label(""), "Reopen last answer");
+        assert_eq!(reopen_label(" what is a heap? "), "Reopen last answer  ·  what is a heap?");
+        assert!(reopen_label(&"x".repeat(80)).ends_with('…'));
     }
     #[test]
     fn greeting_rules() {
