@@ -181,16 +181,9 @@ static TAIL_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(
 fn tail_x(pet_center: i32, bar_left: i32, bar_width: i32) -> i32 {
     (pet_center - bar_left).clamp(TAIL_MARGIN, (bar_width - TAIL_MARGIN).max(TAIL_MARGIN))
 }
-/// Fixed bubble colours: the bar reads as Kitty's speech whichever pet is chosen.
+/// The bubble wears the chosen pet's own theme (dark surfaces), so the bar matches the pet.
 pub(crate) fn bubble_palette() -> crate::pet_art::Palette {
-    use crate::pet_art::rgb;
-    crate::pet_art::Palette {
-        surface: rgb(255, 243, 226),
-        ink: rgb(90, 58, 36),
-        accent: rgb(212, 135, 78),
-        outline: rgb(232, 200, 166),
-        selection: rgb(251, 227, 198),
-    }
+    pet::appearance().palette()
 }
 /// Logical offset of the bubble body: the tail takes the top strip when Kitty is above the bar.
 fn body_top() -> i32 {
@@ -1344,14 +1337,16 @@ unsafe fn render_header(
     hint: bool,
 ) {
     let scale = |value: i32| value * dpi as i32 / 96;
-    // A 20-unit paw: one pad and four toes, in the accent colour, centred in the input line.
-    let (left, top) = (scale(16), (scale(HEIGHT) - scale(20)) / 2);
+    // Cat ears: a 22 x 18 silhouette (two pointed ears over a flat crown), in the accent colour.
+    let (left, top) = (scale(16), (scale(HEIGHT) - scale(18)) / 2);
     let brush = CreateSolidBrush(palette.accent);
     let old_brush = SelectObject(dc, brush.into());
     let old_pen = SelectObject(dc, GetStockObject(NULL_PEN));
-    for (x0, y0, x1, y1) in [(5, 9, 17, 20), (1, 5, 6, 11), (5, 1, 10, 7), (12, 1, 17, 7), (16, 5, 21, 11)] {
-        let _ = Ellipse(dc, left + scale(x0), top + scale(y0), left + scale(x1), top + scale(y1));
-    }
+    let ears: Vec<POINT> = [(0, 18), (0, 0), (7, 6), (15, 6), (22, 0), (22, 18)]
+        .iter()
+        .map(|&(x, y)| POINT { x: left + scale(x), y: top + scale(y) })
+        .collect();
+    let _ = Polygon(dc, &ears);
     SelectObject(dc, old_pen);
     SelectObject(dc, old_brush);
     let _ = DeleteObject(brush.into());
@@ -1946,8 +1941,9 @@ mod tests {
             let _ = RestoreDC(dc, saved);
             draw_tail(dc, full, top, dpi, palette);
             let pixels = std::slice::from_raw_parts(bits as *const u32, (width * height) as usize);
-            let cream = (255u32 << 16) | (243 << 8) | 226;
-            assert!(pixels.iter().filter(|p| **p & 0xffffff == cream).count() > 1000);
+            let surface = palette.surface.0;
+            let bgr = ((surface & 0xff) << 16) | (surface & 0xff00) | ((surface >> 16) & 0xff);
+            assert!(pixels.iter().filter(|p| **p & 0xffffff == bgr).count() > 1000);
             if let Some(path) = std::env::var_os("BUDDY_BUBBLE_PREVIEW") {
                 let rgb: Vec<u8> = pixels.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();
                 let mut out = Vec::new();

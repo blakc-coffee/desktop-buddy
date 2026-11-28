@@ -719,7 +719,7 @@ test("focus page picks apps and sites to block and starts a session", async ({ p
   expect(results.violations).toEqual([]);
 });
 
-test("settings choose between Calico and Dachshund with pictures", async ({ page }) => {
+test("settings choose between Calico and Samoyed with pictures", async ({ page }) => {
   await installFixture(page);
   await page.goto("/");
   await go(page, "Settings");
@@ -727,10 +727,10 @@ test("settings choose between Calico and Dachshund with pictures", async ({ page
   await expect(calico).toBeChecked();
   await expect(page.getByRole("radio")).toHaveCount(2);
   await expect(page.locator(".pet-choice img")).toHaveCount(2);
-  await page.getByRole("radio", { name: "Dachshund" }).check();
+  await page.getByRole("radio", { name: "Samoyed" }).check();
   expect(
     await page.evaluate(() =>
-      (window as any).fixtureCalls.some((call: any) => call.command === "set_pet" && call.args.key === "dachshund"),
+      (window as any).fixtureCalls.some((call: any) => call.command === "set_pet" && call.args.key === "samoyed"),
     ),
   ).toBe(true);
 });

@@ -1446,7 +1446,7 @@ export default function App() {
                     <div className="pet-choices" role="radiogroup" aria-label="Pet">
                       {[
                         ["calico", "Calico"],
-                        ["dachshund", "Dachshund"],
+                        ["samoyed", "Samoyed"],
                       ].map(([key, name]) => (
                         <label key={key} className="pet-choice">
                           <input

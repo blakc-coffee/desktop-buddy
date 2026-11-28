@@ -46,8 +46,8 @@ const THINKING_TIMER: usize = 5;
 const MOTION_TIMER: usize = 2;
 const COUNTDOWN_TIMER: usize = 3;
 const NOTICE_TIMER: usize = 4;
-/// The pets you can choose: Calico and Dachshund are the main pets. Other art stays in the code.
-pub const APPEARANCES: [Appearance; 2] = [Appearance::Calico, Appearance::Dachshund];
+/// The pets you can choose: Calico and the white Samoyed are the main pets. Other art stays in the code.
+pub const APPEARANCES: [Appearance; 2] = [Appearance::Calico, Appearance::Samoyed];
 const WIDTH: i32 = 128;
 const HEIGHT: i32 = 136;
 #[derive(Clone, Default, Serialize)]
