@@ -129,10 +129,15 @@ export async function installFixture(
             agentAttention: root.fixtureTasks.filter(
               (task: any) => task.pending.length > 0,
             ).length,
-            petAppearance: "calico",
+            petAppearance: root.fixturePet || "calico",
             quietMode: !!root.fixtureQuiet,
             focusId: empty ? "" : "t1",
           };
+        if (command === "set_pet") {
+          root.fixturePet = args.key;
+          setTimeout(() => root.fixtureEmit("data-changed", null), 0);
+          return null;
+        }
         if (command === "focus_settings")
           return root.fixtureFocus || (root.fixtureFocus = { mode: "block", apps: ["discord.exe"], sites: ["youtube.com"] });
         if (command === "focus_apps")

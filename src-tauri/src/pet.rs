@@ -46,7 +46,8 @@ const THINKING_TIMER: usize = 5;
 const MOTION_TIMER: usize = 2;
 const COUNTDOWN_TIMER: usize = 3;
 const NOTICE_TIMER: usize = 4;
-pub const APPEARANCES: [Appearance; 7] = [Appearance::Calico,Appearance::Dachshund,Appearance::Samoyed,Appearance::Collie,Appearance::Otter,Appearance::Capybara,Appearance::Dog];
+/// The pets you can choose: Calico and Dachshund are the main pets. Other art stays in the code.
+pub const APPEARANCES: [Appearance; 2] = [Appearance::Calico, Appearance::Dachshund];
 const WIDTH: i32 = 128;
 const HEIGHT: i32 = 136;
 #[derive(Clone, Default, Serialize)]
@@ -1520,7 +1521,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     20 => {
                         // The search bar's pet list shows a live preview of each pet.
                         if let Some(app) = with_state(|s| s.app.clone()) {
-                            crate::bar::open_with(&app, hwnd, "/pet");
+                            crate::navigation::open(app, crate::commands::Destination::Settings);
                         }
                     }
                     1 => {
@@ -1630,10 +1631,12 @@ pub fn start(app: tauri::AppHandle, visible: bool) -> Result<Arc<Control>, Strin
             if RegisterClassW(&wc) == 0 {
                 return Err(windows::core::Error::from_thread());
             }
+            // A pet that is no longer offered falls back to the first main pet.
             let appearance = setting(&app, "pet_appearance")
                 .as_deref()
                 .map(Appearance::from_key)
-                .unwrap_or_default();
+                .filter(|pet| APPEARANCES.contains(pet))
+                .unwrap_or(APPEARANCES[0]);
             output.quiet.store(setting(&app,"quiet_mode").as_deref()==Some("true"),Ordering::SeqCst);
             STATE.with(|s| {
                 *s.borrow_mut() = Some(State {

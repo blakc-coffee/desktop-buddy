@@ -718,3 +718,19 @@ test("focus page picks apps and sites to block and starts a session", async ({ p
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   expect(results.violations).toEqual([]);
 });
+
+test("settings choose between Calico and Dachshund with pictures", async ({ page }) => {
+  await installFixture(page);
+  await page.goto("/");
+  await go(page, "Settings");
+  const calico = page.getByRole("radio", { name: "Calico" });
+  await expect(calico).toBeChecked();
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await expect(page.locator(".pet-choice img")).toHaveCount(2);
+  await page.getByRole("radio", { name: "Dachshund" }).check();
+  expect(
+    await page.evaluate(() =>
+      (window as any).fixtureCalls.some((call: any) => call.command === "set_pet" && call.args.key === "dachshund"),
+    ),
+  ).toBe(true);
+});

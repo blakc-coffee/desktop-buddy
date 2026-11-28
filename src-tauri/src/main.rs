@@ -341,6 +341,12 @@ fn diagnostics(app: tauri::AppHandle, core: tauri::State<Shared>) -> String {
     )
 }
 #[tauri::command]
+fn set_pet(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    let pet = pet::APPEARANCES.into_iter().find(|pet| pet.key() == key).ok_or("That pet is not available.")?;
+    pet::set_appearance(&app, pet);
+    Ok(())
+}
+#[tauri::command]
 fn todo_open(app: tauri::AppHandle) {
     navigation::todo(app, pet::appearance().palette());
 }
@@ -1212,6 +1218,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             pin_recent,
+            set_pet,
             focus_settings,
             save_focus,
             focus_apps,

@@ -1442,6 +1442,27 @@ export default function App() {
                     </label>
                   </section>
                   <section className="settings-section">
+                    <h2>Pet</h2>
+                    <div className="pet-choices" role="radiogroup" aria-label="Pet">
+                      {[
+                        ["calico", "Calico"],
+                        ["dachshund", "Dachshund"],
+                      ].map(([key, name]) => (
+                        <label key={key} className="pet-choice">
+                          <input
+                            type="radio"
+                            name="pet"
+                            value={key}
+                            checked={(data?.petAppearance || "calico") === key}
+                            onChange={() => void run("set_pet", { key })}
+                          />
+                          <img src={`/pets/${key}.png`} alt="" width={120} />
+                          <span>{name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </section>
+                  <section className="settings-section">
                     <h2>Keyboard</h2>
                     <label>
                       Shortcut to open the bar
