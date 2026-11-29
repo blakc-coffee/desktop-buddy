@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)]
     [ValidatePattern('^[a-p]{32}$')][string]$ExtensionId,
-    [ValidateSet('Chrome','Edge','Both')][string]$Browser = 'Both'
+    [ValidateSet('Chrome','Edge','Brave','Both','All')][string]$Browser = 'All'
 )
 $ErrorActionPreference = 'Stop'
 $taskHost = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../buddy-browser-host.exe'))
@@ -15,7 +15,14 @@ $taskHostConfig = @{
     allowed_origins = @("chrome-extension://$ExtensionId/")
 } | ConvertTo-Json
 [IO.File]::WriteAllText($taskManifest, $taskHostConfig, [Text.UTF8Encoding]::new($false))
-$taskBrowsers = if ($Browser -eq 'Both') { @('Google/Chrome','Microsoft/Edge') } elseif ($Browser -eq 'Chrome') { @('Google/Chrome') } else { @('Microsoft/Edge') }
+# Each Chromium browser reads native hosts from its own key. 'Both' (Chrome and Edge) is kept for older instructions.
+$taskBrowsers = switch ($Browser) {
+    'Chrome' { @('Google/Chrome') }
+    'Edge' { @('Microsoft/Edge') }
+    'Brave' { @('BraveSoftware/Brave-Browser') }
+    'Both' { @('Google/Chrome','Microsoft/Edge') }
+    default { @('Google/Chrome','Microsoft/Edge','BraveSoftware/Brave-Browser') }
+}
 foreach ($taskBrowser in $taskBrowsers) {
     $taskRegistry = "HKCU:/Software/$taskBrowser/NativeMessagingHosts/local.dharu.desktopbuddy.page_helper"
     New-Item -Path $taskRegistry -Force | Out-Null

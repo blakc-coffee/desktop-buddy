@@ -213,7 +213,7 @@ export default function FocusPage() {
           ))}
         </ul>
         <p className="explanation">
-          Sites are blocked in Chrome and Edge through the Buddy browser helper, only while focus is on.
+          Sites are blocked in Chrome, Edge and Brave through the Buddy browser helper, only while focus is on.
         </p>
       </section>
       <section className="settings-section">
@@ -233,8 +233,8 @@ export default function FocusPage() {
         </div>
         <p className="explanation">
           Blocks common adult sites and the .xxx, .porn, .adult, .sex and .sexy domains, and turns on
-          SafeSearch on Google, Bing and DuckDuckGo and Restricted Mode on YouTube. Works in Chrome and
-          Edge through the Buddy browser helper and applies within a minute. No list catches
+          SafeSearch on Google, Bing and DuckDuckGo and Restricted Mode on YouTube. Works in Chrome, Edge
+          and Brave through the Buddy browser helper and applies within a minute. No list catches
           everything.
         </p>
       </section>
