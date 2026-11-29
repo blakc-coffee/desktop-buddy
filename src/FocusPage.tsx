@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { call } from "./bridge";
 
-type Rules = { mode: "block" | "allow"; apps: string[]; sites: string[] };
-type App = { exe: string; name: string };
+type Adult = "off" | "focus" | "always";
+type Rules = { mode: "block" | "allow"; apps: string[]; sites: string[]; adult: Adult };
+type App = { exe: string; name: string; hint: "distracting" | "work" | null };
+
+const ADULT_CHOICES: [Adult, string][] = [
+  ["off", "Off"],
+  ["focus", "During focus"],
+  ["always", "Always"],
+];
 
 /** Focus page: what focus mode minimizes (apps) and blocks (sites) while a focus timer runs. */
 export default function FocusPage() {
@@ -55,6 +62,19 @@ export default function FocusPage() {
   }
 
   const listed = useMemo(() => new Set(rules?.apps ?? []), [rules]);
+  // Block mode: suggest adding open distractions. Allow mode: suggest allowing open work tools.
+  const suggested = apps.filter(
+    (app) => app.hint === (rules?.mode === "allow" ? "work" : "distracting") && !listed.has(app.exe),
+  );
+  function takeSuggestions() {
+    if (!rules) return;
+    void save({ ...rules, apps: [...rules.apps, ...suggested.map((app) => app.exe)] });
+    setNotice(
+      rules.mode === "allow"
+        ? `Allowed ${suggested.length} work app${suggested.length === 1 ? "" : "s"}.`
+        : `Added ${suggested.length} app${suggested.length === 1 ? "" : "s"} to minimize during focus.`,
+    );
+  }
   const shown = apps.filter(
     (app) =>
       !filter.trim() ||
@@ -109,6 +129,31 @@ export default function FocusPage() {
         </p>
       </section>
       <section className="settings-section">
+        <h2>Suggestions</h2>
+        {suggested.length ? (
+          <>
+            <p className="explanation">
+              {rules.mode === "allow"
+                ? "Open now and usually work tools. Allow them so they stay up during focus:"
+                : "Open now and usually distracting. Minimize them during focus:"}
+            </p>
+            <ul className="focus-suggestions">
+              {suggested.map((app) => (
+                <li key={app.exe}>{app.name}</li>
+              ))}
+            </ul>
+            <button className="small-button" onClick={takeSuggestions}>
+              {rules.mode === "allow" ? "Allow these" : "Block these"}
+            </button>
+          </>
+        ) : (
+          <p className="explanation">
+            Nothing to suggest for the apps open now. Chat, game and streaming apps are usually
+            the ones to close; editors, office, notes and browsers are usually kept.
+          </p>
+        )}
+      </section>
+      <section className="settings-section">
         <h2>Apps</h2>
         <label>
           Find an app
@@ -132,6 +177,11 @@ export default function FocusPage() {
                   }
                 />
                 <span>{app.name}</span>
+                {app.hint && (
+                  <span className={`focus-hint ${app.hint}`}>
+                    {app.hint === "work" ? "usually kept" : "usually distracting"}
+                  </span>
+                )}
                 <code>{app.exe}</code>
               </label>
             </li>
@@ -164,6 +214,28 @@ export default function FocusPage() {
         </ul>
         <p className="explanation">
           Sites are blocked in Chrome and Edge through the Buddy browser helper, only while focus is on.
+        </p>
+      </section>
+      <section className="settings-section">
+        <h2>18+ sites</h2>
+        <div className="tabs" role="radiogroup" aria-label="Block 18+ sites">
+          {ADULT_CHOICES.map(([value, label]) => (
+            <button
+              key={value}
+              role="radio"
+              aria-checked={(rules.adult ?? "off") === value}
+              className={(rules.adult ?? "off") === value ? "active" : ""}
+              onClick={() => void save({ ...rules, adult: value })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="explanation">
+          Blocks common adult sites and the .xxx, .porn, .adult, .sex and .sexy domains, and turns on
+          SafeSearch on Google, Bing and DuckDuckGo and Restricted Mode on YouTube. Works in Chrome and
+          Edge through the Buddy browser helper and applies within a minute. No list catches
+          everything.
         </p>
       </section>
       <section className="settings-section">

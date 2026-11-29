@@ -734,3 +734,26 @@ test("settings choose between Calico and Samoyed with pictures", async ({ page }
     ),
   ).toBe(true);
 });
+
+test("focus page suggests apps to close or keep and blocks 18+ sites", async ({ page }) => {
+  await installFixture(page);
+  await page.goto("/");
+  await go(page, "Focus");
+  const saves = async () =>
+    (await page.evaluate(() => (window as any).fixtureCalls))
+      .filter((c: any) => c.command === "save_focus")
+      .map((c: any) => c.args.rules);
+  const suggestions = page.locator(".focus-suggestions");
+  await expect(suggestions).toHaveText("Steam");
+  await expect(page.getByText("usually distracting").first()).toBeVisible();
+  await page.getByRole("button", { name: "Block these" }).click();
+  expect((await saves()).at(-1).apps).toEqual(["discord.exe", "steam.exe"]);
+  await expect(page.getByText("Nothing to suggest", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Allow list" }).click();
+  await expect(suggestions).toHaveText("Code");
+  await page.getByRole("radio", { name: "Always" }).click();
+  await expect(page.getByRole("radio", { name: "Always" })).toHaveAttribute("aria-checked", "true");
+  expect((await saves()).at(-1).adult).toBe("always");
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations).toEqual([]);
+});

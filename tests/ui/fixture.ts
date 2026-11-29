@@ -139,11 +139,12 @@ export async function installFixture(
           return null;
         }
         if (command === "focus_settings")
-          return root.fixtureFocus || (root.fixtureFocus = { mode: "block", apps: ["discord.exe"], sites: ["youtube.com"] });
+          return root.fixtureFocus || (root.fixtureFocus = { mode: "block", apps: ["discord.exe"], sites: ["youtube.com"], adult: "off" });
         if (command === "focus_apps")
           return [
-            { exe: "code.exe", name: "Code" },
-            { exe: "discord.exe", name: "Discord" },
+            { exe: "code.exe", name: "Code", hint: "work" },
+            { exe: "discord.exe", name: "Discord", hint: "distracting" },
+            { exe: "steam.exe", name: "Steam", hint: "distracting" },
           ];
         if (command === "save_focus") return (root.fixtureFocus = args.rules);
         if (command === "focus_quick_set") return root.fixtureFocus;

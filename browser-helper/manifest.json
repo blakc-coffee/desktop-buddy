@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Desktop Buddy Page Helper",
-  "version": "0.2.0",
-  "description": "Connect the current page to Buddy, and block distracting sites while a Buddy focus session runs.",
+  "version": "0.3.0",
+  "description": "Connect the current page to Buddy, and block distracting sites while a Buddy focus session runs, and 18+ sites when you turn that on.",
   "permissions": ["activeTab", "scripting", "nativeMessaging", "storage", "declarativeNetRequest", "alarms"],
+  "host_permissions": ["https://*.google.com/*", "https://*.google.co.in/*", "https://*.bing.com/*", "https://duckduckgo.com/*", "https://*.youtube.com/*", "https://*.youtube-nocookie.com/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "background": {"service_worker": "worker.js", "type": "module"},
   "action": {"default_title": "Connect this page to Buddy", "default_popup": "popup.html"}

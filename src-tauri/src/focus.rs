@@ -17,6 +17,44 @@ pub struct FocusRules {
     pub apps: Vec<String>,
     /// Bare hosts such as "youtube.com"; blocked in the browser helper.
     pub sites: Vec<String>,
+    /// 18+ site blocking: "off", "focus" (only during focus) or "always".
+    pub adult: String,
+}
+
+/// Built-in guidance from what blockers such as Freedom, Cold Turkey and Opal put in their
+/// default lists: chat, games and streaming apps are the usual distractions; editors, office,
+/// notes, terminals and meeting apps are the usual work tools. Browsers are kept: sites are
+/// blocked one by one instead.
+const DISTRACTING: [&str; 17] = [
+    "discord.exe", "whatsapp.exe", "whatsapp.root.exe", "telegram.exe", "messenger.exe",
+    "steam.exe", "epicgameslauncher.exe", "riotclientservices.exe", "leagueclient.exe",
+    "valorant.exe", "robloxplayerbeta.exe", "battle.net.exe", "xboxpcapp.exe", "netflix.exe",
+    "tiktok.exe", "instagram.exe", "spotify.exe",
+];
+const WORK: [&str; 36] = [
+    "code.exe", "cursor.exe", "devenv.exe", "idea64.exe", "pycharm64.exe", "clion64.exe",
+    "webstorm64.exe", "rider64.exe", "studio64.exe", "windowsterminal.exe", "cmd.exe",
+    "powershell.exe", "pwsh.exe", "winword.exe", "excel.exe", "powerpnt.exe", "onenote.exe",
+    "outlook.exe", "acrord32.exe", "acrobat.exe", "notion.exe", "obsidian.exe", "figma.exe",
+    "matlab.exe", "rstudio.exe", "zotero.exe", "notepad.exe", "notepad++.exe", "sumatrapdf.exe",
+    "ms-teams.exe", "zoom.exe", "slack.exe", "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe",
+];
+
+/// "distracting" (suggest closing during focus), "work" (suggest keeping) or none.
+pub fn app_hint(exe: &str) -> Option<&'static str> {
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_lowercase();
+    if DISTRACTING.contains(&name.as_str()) {
+        Some("distracting")
+    } else if WORK.contains(&name.as_str()) {
+        Some("work")
+    } else {
+        None
+    }
+}
+
+/// Whether the 18+ block applies right now.
+pub fn adult_blocked(rules: &FocusRules, focus_on: bool) -> bool {
+    rules.adult == "always" || (rules.adult == "focus" && focus_on)
 }
 
 /// Never minimized, whatever the rules say: Buddy itself and the parts of Windows you need to
@@ -49,7 +87,8 @@ pub fn normalize(rules: FocusRules) -> FocusRules {
     }
     apps.truncate(LIMIT);
     sites.truncate(LIMIT);
-    FocusRules { mode: if rules.mode == "allow" { "allow".into() } else { "block".into() }, apps, sites }
+    let adult = if matches!(rules.adult.as_str(), "focus" | "always") { rules.adult } else { "off".into() };
+    FocusRules { mode: if rules.mode == "allow" { "allow".into() } else { "block".into() }, apps, sites, adult }
 }
 
 /// Whether a window of process `exe` (a path or a file name) should be minimized right now.
@@ -84,7 +123,7 @@ pub fn quick_set(name: &str) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
-static RULES: Mutex<FocusRules> = Mutex::new(FocusRules { mode: String::new(), apps: Vec::new(), sites: Vec::new() });
+static RULES: Mutex<FocusRules> = Mutex::new(FocusRules { mode: String::new(), apps: Vec::new(), sites: Vec::new(), adult: String::new() });
 
 pub fn active() -> bool {
     ACTIVE.load(Ordering::SeqCst)
@@ -117,7 +156,8 @@ pub fn refresh(db: &rusqlite::Connection, items: &[Item]) {
             let _ = std::fs::create_dir_all(folder);
             let _ = crate::browser_protocol::atomic(
                 &folder.join("focus.json"),
-                &serde_json::json!({"active": on, "until": focus_until(items), "sites": rules.sites, "updatedAt": crate::browser_protocol::now()}),
+                &serde_json::json!({"active": on, "until": focus_until(items), "sites": rules.sites,
+                    "adult": rules.adult, "updatedAt": crate::browser_protocol::now()}),
             );
         }
     }
@@ -158,6 +198,7 @@ pub fn window_exe(hwnd: windows::Win32::Foundation::HWND) -> Option<String> {
 pub struct FocusApp {
     pub exe: String,
     pub name: String,
+    pub hint: Option<&'static str>,
 }
 /// Apps that have a visible window right now, plus apps already in the rules, for the picker.
 pub fn apps_on_screen(saved: &[String]) -> Vec<FocusApp> {
@@ -184,7 +225,7 @@ pub fn apps_on_screen(saved: &[String]) -> Vec<FocusApp> {
     let mut apps: Vec<FocusApp> = found
         .into_iter()
         .filter(|exe| !ALWAYS_ALLOWED.contains(&exe.as_str()))
-        .map(|exe| FocusApp { name: display_name(&exe), exe })
+        .map(|exe| FocusApp { name: display_name(&exe), hint: app_hint(&exe), exe })
         .collect();
     apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     apps
@@ -206,7 +247,31 @@ mod tests {
             mode: mode.into(),
             apps: apps.iter().map(|a| a.to_string()).collect(),
             sites: sites.iter().map(|s| s.to_string()).collect(),
+            adult: String::new(),
         }
+    }
+
+    #[test]
+    fn apps_get_keep_or_close_hints() {
+        assert_eq!(app_hint("C:\\Apps\\Discord.exe"), Some("distracting"));
+        assert_eq!(app_hint("steam.exe"), Some("distracting"));
+        assert_eq!(app_hint("Code.exe"), Some("work"));
+        assert_eq!(app_hint("chrome.exe"), Some("work"));
+        assert_eq!(app_hint("mystery.exe"), None);
+    }
+
+    #[test]
+    fn adult_block_follows_its_setting() {
+        let mut r = normalize(rules("block", &[], &[]));
+        assert_eq!(r.adult, "off");
+        assert!(!adult_blocked(&r, true));
+        r.adult = "focus".into();
+        assert!(adult_blocked(&r, true) && !adult_blocked(&r, false));
+        r.adult = "always".into();
+        assert!(adult_blocked(&r, false));
+        r.adult = "sometimes".into();
+        assert_eq!(normalize(r).adult, "off");
+        assert!(crate::browser_protocol::ADULT_SITES.iter().chain(crate::browser_protocol::ADULT_TLDS.iter()).all(|d| !d.contains('/') && d.to_lowercase() == *d));
     }
 
     #[test]
