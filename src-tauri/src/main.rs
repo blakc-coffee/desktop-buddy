@@ -519,7 +519,7 @@ fn toggle_item(
     drop(db);
     changed(&app, &core);
     if i.kind == "todo" && i.done {
-        pet::cue(&app, pet_art::Cue::TodoDone);
+        pet::scene(&app, pet_art::Scene::Eat);
     }
     Ok(())
 }

@@ -1957,6 +1957,7 @@ impl Canvas {
 include!("pet_final.rs");
 include!("pet_quiet.rs");
 include!("pet_reference.rs");
+include!("pet_rig.rs");
 
 /// Species-specific Todo control, drawn in the pet's logical 96-DPI space.
 pub unsafe fn draw_todo_icon(dc: HDC, appearance: Appearance, due: bool) {
@@ -2153,6 +2154,11 @@ pub unsafe fn draw_pose(
     cue: Option<Cue>,
 ) { draw_pose_accessory(dc, appearance, hover, dpi, pose, file_motion, awake, cue, false); }
 pub unsafe fn draw_pose_accessory(dc: HDC, appearance: Appearance, hover: bool, dpi: i32, pose: PoseKeyframe, file_motion: Option<(i32,i32)>, awake: bool, cue: Option<Cue>, nerdy: bool) {
+    draw_pose_rigged(dc, appearance, hover, dpi, pose, file_motion, awake, cue, nerdy, &RigPose::default());
+}
+/// Like `draw_pose_accessory`, with the head, body and tail moved by `rig`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn draw_pose_rigged(dc: HDC, appearance: Appearance, hover: bool, dpi: i32, pose: PoseKeyframe, file_motion: Option<(i32,i32)>, awake: bool, cue: Option<Cue>, nerdy: bool, rig: &RigPose) {
     let pose=appearance.context_pose(pose,cue);
     let saved = SaveDC(dc);
     let pixel = dpi as f32 / 96.0;
@@ -2177,7 +2183,7 @@ pub unsafe fn draw_pose_accessory(dc: HDC, appearance: Appearance, hover: bool, 
 
     SetPolyFillMode(dc, WINDING);
     let canvas = Canvas { dc, dpi };
-    if !draw_reference_pet(&canvas,appearance){draw_final_art(&canvas, appearance, awake || nerdy);}
+    if !draw_reference_rig(&canvas, appearance, rig) && !draw_reference_pet(&canvas,appearance){draw_final_art(&canvas, appearance, awake || nerdy);}
     if nerdy { draw_laptop(dc, appearance, dpi); }
     if let Some((file_x, file_y)) = file_motion {
         use ArtPath::*;

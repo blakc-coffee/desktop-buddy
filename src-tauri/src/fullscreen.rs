@@ -77,7 +77,7 @@ pub fn enforce_focus(hwnd: HWND) {
             let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(hwnd, windows::Win32::UI::WindowsAndMessaging::SW_MINIMIZE);
         }
         if let Some(app) = APP.get() {
-            crate::pet::cue(app, crate::pet_art::Cue::AgentAttention);
+            crate::pet::scene(app, crate::pet_art::Scene::Swat);
         }
     }
 }

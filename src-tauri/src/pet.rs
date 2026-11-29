@@ -1,6 +1,6 @@
 //! Native, idle-static Windows companion and temporary copy-only file handoff.
 use super::*;
-use crate::pet_art::{self, AnimationPhase, AnimationSet, Appearance, Cue};
+use crate::pet_art::{self, AnimationPhase, AnimationSet, Appearance, Cue, RigPose, Scene};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -42,6 +42,9 @@ const GREET: u32 = WM_APP + 27;
 /// The name screen readers announce for the pet window.
 pub const PET_TITLE: &str = "Kitty, your desktop buddy. Drop files on me to hold them.";
 const FULLSCREEN: u32 = WM_APP + 28;
+const PLAY_SCENE: u32 = WM_APP + 29;
+/// Repaints the rigged pet while a scene plays (30 fps) or focus breathes (15 fps).
+const ANIM_TIMER: usize = 6;
 const THINKING_TIMER: usize = 5;
 const MOTION_TIMER: usize = 2;
 const COUNTDOWN_TIMER: usize = 3;
@@ -102,6 +105,11 @@ struct State {
     motion: Option<(AnimationPhase, usize, bool)>,
     motion_deadline: Option<Instant>,
     drop_notice: Option<Instant>,
+    scene: Option<(Scene, Instant)>,
+    /// Petting detection: last cursor x, direction, back-and-forth turns, time of last turn.
+    rub: (i32, i32, u8, Instant),
+    /// Cursor over the head, -1 (left) to 1 (right).
+    rub_at: f32,
 }
 /// What "Clear held references" removed, kept briefly so the clear can be undone.
 struct ClearedHold {
@@ -243,6 +251,58 @@ unsafe fn advance_motion(hwnd: HWND, state: &mut State, next: Option<(AnimationP
 
 fn can_play_cue(motion: Option<(AnimationPhase, usize, bool)>) -> bool {
     motion.is_none_or(|(phase, _, preview)| !preview && matches!(phase, AnimationPhase::Activity(_)))
+}
+
+/// Plays a short acted-out scene (petting, swat, eating) over whatever the pet is doing.
+pub fn scene(app: &tauri::AppHandle, scene: Scene) {
+    post_pet_value(app, PLAY_SCENE, scene as usize);
+}
+
+/// Scenes and focus breathing are motion: skipped in quiet mode or when Windows animations are off.
+unsafe fn motion_allowed(state: &State) -> bool {
+    let mut enabled = BOOL(1);
+    let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&mut enabled as *mut BOOL).cast()),
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    enabled.as_bool() && !state.control.quiet.load(Ordering::SeqCst)
+}
+
+/// Keeps the frame timer running only while something moves: a scene, or focus breathing.
+unsafe fn schedule_frames(hwnd: HWND, state: &mut State) {
+    if state.scene.is_some_and(|(scene, at)| at.elapsed().as_millis() as u64 >= scene.duration_ms()) {
+        state.scene = None;
+    }
+    let moving = IsWindowVisible(hwnd).as_bool() && motion_allowed(state);
+    let interval = match (moving, state.scene.is_some(), crate::focus::active()) {
+        (false, _, _) => 0,
+        (true, true, _) => 33,
+        (true, false, true) => 66,
+        _ => 0,
+    };
+    if interval == 0 {
+        state.scene = None;
+        let _ = KillTimer(Some(hwnd), ANIM_TIMER);
+    } else {
+        let _ = SetTimer(Some(hwnd), ANIM_TIMER, interval, None);
+    }
+}
+
+/// Counts back-and-forth strokes over the head; three quick turns start (or keep up) petting.
+fn rub(state: &mut State, x: i32, y: i32) -> bool {
+    if !(14..72).contains(&y) || !(24..104).contains(&x) || state.press.is_some() {
+        state.rub.2 = 0;
+        return false;
+    }
+    state.rub_at = ((x - 64) as f32 / 30.0).clamp(-1.0, 1.0);
+    let (last, dir, turns, at) = state.rub;
+    let step = (x - last).signum();
+    let mut turns = if at.elapsed() > Duration::from_millis(700) { 0 } else { turns };
+    let mut at = at;
+    if step != 0 && dir != 0 && step != dir && (x - last).abs() < 40 {
+        turns = turns.saturating_add(1);
+        at = Instant::now();
+    }
+    state.rub = (x, if step != 0 { step } else { dir }, turns, at);
+    turns >= 3
 }
 
 pub fn cue(app: &tauri::AppHandle, cue: Cue) {
@@ -1070,6 +1130,7 @@ fn change_pet_timer(app: tauri::AppHandle, (id, action): (String, &'static str))
         let _ = timer_action(app.clone(), core, id, action.into());
     }
 }
+thread_local! { static FOCUS_CLOCK: Instant = Instant::now(); }
 unsafe fn paint(hwnd: HWND) {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd, &mut ps);
@@ -1133,7 +1194,25 @@ unsafe fn paint(hwnd: HWND) {
         pose.offset_y=pose.offset_y.saturating_add(if wave>0.45 {-1}else{0});
         pose.rotation_deg=pose.rotation_deg.saturating_add((wave*2.0) as i8);
     }
-    pet_art::draw_pose_accessory(dc, appearance, hover, dpi, pose, file_motion, awake || thinking.is_some(), cue, nerdy);
+    let (scene, rig) = with_state(|state| {
+        let scene = state.scene.map(|(scene, at)| (scene, (at.elapsed().as_millis() as f32 / scene.duration_ms() as f32).min(1.0)));
+        let mut rig = scene.map_or_else(RigPose::default, |(scene, t)| pet_art::scene_pose(scene, t, state.rub_at));
+        if crate::focus::active() {
+            let calm = pet_art::focus_pose(FOCUS_CLOCK.with(|start| start.elapsed().as_secs_f32()));
+            rig = if scene.is_some() {
+                RigPose { band: true, clock: calm.clock, ..rig }
+            } else if motion_allowed(state) {
+                calm
+            } else {
+                RigPose { band: true, ..RigPose::default() }
+            };
+        }
+        (scene, rig)
+    }).unwrap_or_default();
+    pet_art::draw_pose_rigged(dc, appearance, hover, dpi, pose, file_motion, awake || thinking.is_some(), cue, nerdy, &rig);
+    if let Some((scene, t)) = scene {
+        pet_art::draw_scene_marks(dc, dpi, scene, t);
+    }
     let _ = RestoreDC(dc, mapped);
     let palette = appearance.palette();
     let font = if count > 0 || timer.is_some() || paw.1 > 0 || notice.is_some() {
@@ -1151,6 +1230,11 @@ unsafe fn paint(hwnd: HWND) {
     }
     if let Some(label) = notice {
         badge(dc, NOTICE_BOUNDS, label, palette.surface, palette.accent);
+    }
+    if let Some(word) = scene.and_then(|(scene, t)| pet_art::scene_word(scene, t)) {
+        // A little plate above the head (bare text would fringe on the colour-keyed window).
+        let width = 14 + 7 * word.chars().count() as i32;
+        badge(dc, RECT { left: 70 - width / 2, top: 2, right: 70 + width / 2, bottom: 19 }, word, palette.surface, palette.accent);
     }
     if count > 0 {
         // The clock owns the bottom-right corner, so the held-files badge stops short of it.
@@ -1239,8 +1323,28 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             LRESULT(0)
         }
+        PLAY_SCENE => {
+            if let Some(&scene) = Scene::ALL.get(wp.0) {
+                with_state(|state| {
+                    if motion_allowed(state) {
+                        state.scene = Some((scene, Instant::now()));
+                    }
+                    schedule_frames(hwnd, state);
+                });
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == ANIM_TIMER => {
+            with_state(|state| schedule_frames(hwnd, state));
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == COUNTDOWN_TIMER => {
-            with_state(|s| update_countdown_tick(hwnd, &s.indicators));
+            with_state(|s| {
+                update_countdown_tick(hwnd, &s.indicators);
+                schedule_frames(hwnd, s);
+            });
             let _ = InvalidateRect(Some(hwnd), None, false);
             LRESULT(0)
         }
@@ -1413,6 +1517,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+            let (mx, my) = (lp.0 as i16 as i32 * 96 / dpi, (lp.0 >> 16) as i16 as i32 * 96 / dpi);
+            with_state(|state| {
+                if rub(state, mx, my) && motion_allowed(state) {
+                    // While strokes continue, hold petting in its middle instead of restarting it.
+                    let running = state.scene.is_some_and(|(scene, at)| scene == Scene::Pet && at.elapsed() < Duration::from_millis(1400));
+                    let start = if running { Instant::now() - Duration::from_millis(600) } else { Instant::now() };
+                    if !running || state.scene.is_some_and(|(_, at)| at.elapsed() > Duration::from_millis(600)) {
+                        state.scene = Some((Scene::Pet, start));
+                    }
+                    schedule_frames(hwnd, state);
+                }
+            });
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
             let drag = with_state(|s| {
@@ -1658,6 +1775,9 @@ pub fn start(app: tauri::AppHandle, visible: bool) -> Result<Arc<Control>, Strin
                     motion: None,
                     motion_deadline: None,
                     drop_notice: None,
+                    scene: None,
+                    rub: (0, 0, 0, Instant::now()),
+                    rub_at: 0.0,
                 })
             });
             let hwnd = CreateWindowExW(
@@ -2085,6 +2205,58 @@ mod tests {
                         .unwrap()
                         .write_image_data(&rgb)
                         .unwrap();
+                }
+                std::fs::write(path, out).unwrap();
+            }
+            SelectObject(dc, old);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+        }
+    }
+    #[test]
+    fn render_rigged_scenes_offscreen() {
+        // Rows: petting, swat, eating, focus for each pet; columns: moments through the scene.
+        const MOMENTS: [f32; 6] = [0.05, 0.3, 0.43, 0.6, 0.8, 0.95];
+        unsafe {
+            let cell = 2 * WIDTH + 16;
+            let (width, height) = (cell * MOMENTS.len() as i32, (2 * HEIGHT + 16) * 8);
+            let dc = CreateCompatibleDC(None);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: width, biHeight: -height, biPlanes: 1, biBitCount: 32, ..Default::default() },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let old = SelectObject(dc, bitmap.into());
+            let mut row = 0;
+            for appearance in APPEARANCES {
+                for scene in [Some(Scene::Pet), Some(Scene::Swat), Some(Scene::Eat), None] {
+                    for (column, &t) in MOMENTS.iter().enumerate() {
+                        let saved = SaveDC(dc);
+                        let _ = SetViewportOrgEx(dc, column as i32 * cell + 8, row * (2 * HEIGHT + 16) + 8, None);
+                        let rig = match scene {
+                            Some(scene) => pet_art::scene_pose(scene, t, if column % 2 == 0 { -1.0 } else { 1.0 }),
+                            None => pet_art::focus_pose(t * 3.0),
+                        };
+                        pet_art::draw_pose_rigged(dc, appearance, false, 192, AnimationSet::neutral_still_pose(), None, true, None, false, &rig);
+                        if let Some(scene) = scene {
+                            pet_art::draw_scene_marks(dc, 192, scene, t);
+                        }
+                        let _ = RestoreDC(dc, saved);
+                    }
+                    row += 1;
+                }
+            }
+            let pixels = std::slice::from_raw_parts(bits as *const u8, (width * height * 4) as usize);
+            assert!(pixels.chunks_exact(4).filter(|p| p[0] > 100 && p[1] > 100 && p[2] > 100).count() > 20_000);
+            if let Some(path) = std::env::var_os("BUDDY_RIG_PREVIEW") {
+                let rgb: Vec<_> = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+                let mut out = Vec::new();
+                {
+                    let mut encoder = png::Encoder::new(&mut out, width as u32, height as u32);
+                    encoder.set_color(png::ColorType::Rgb);
+                    encoder.set_depth(png::BitDepth::Eight);
+                    encoder.write_header().unwrap().write_image_data(&rgb).unwrap();
                 }
                 std::fs::write(path, out).unwrap();
             }
