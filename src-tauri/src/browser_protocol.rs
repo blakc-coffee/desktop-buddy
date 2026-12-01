@@ -88,3 +88,75 @@ mod tests {
         }
     }
 }
+
+/// Where Buddy publishes focus rules for the browser helper (next to the browser-fill folder).
+pub fn focus_file() -> Result<PathBuf, String> {
+    Ok(root()?.parent().ok_or("No data folder.")?.join("focus.json"))
+}
+/// Common adult sites, matched with their subdomains. Not exhaustive: the adult top-level
+/// domains below and SafeSearch catch much of the rest.
+pub const ADULT_SITES: [&str; 32] = [
+    "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com", "youporn.com",
+    "onlyfans.com", "chaturbate.com", "stripchat.com", "spankbang.com", "brazzers.com", "tube8.com",
+    "beeg.com", "eporner.com", "txxx.com", "hqporner.com", "porn.com", "livejasmin.com",
+    "bongacams.com", "cam4.com", "motherless.com", "youjizz.com", "4tube.com", "porntrex.com",
+    "thumbzilla.com", "fapello.com", "rule34.xxx", "nhentai.net", "e-hentai.org", "camsoda.com",
+    "myfreecams.com", "fansly.com",
+];
+/// Top-level domains reserved for adult content; blocking "xxx" blocks every *.xxx site.
+pub const ADULT_TLDS: [&str; 5] = ["xxx", "porn", "adult", "sex", "sexy"];
+
+/// The helper's answer to the extension: sites to block, only while focus is on and not yet due,
+/// and the 18+ list (with SafeSearch) when that is on, always or during focus.
+#[allow(dead_code)] // used by the browser helper binary and tests, not the app
+pub fn focus_reply(file: &Path, now: u64) -> Value {
+    let saved = read(file).unwrap_or(Value::Null);
+    let until = saved["until"].as_u64().unwrap_or(0);
+    let active = saved["active"].as_bool() == Some(true) && until > now;
+    let sites = if active { saved["sites"].clone() } else { serde_json::json!([]) };
+    let adult = match saved["adult"].as_str() {
+        Some("always") => true,
+        Some("focus") => active,
+        _ => false,
+    };
+    let adult_sites: Vec<&str> = if adult {
+        ADULT_SITES.iter().chain(ADULT_TLDS.iter()).copied().collect()
+    } else {
+        Vec::new()
+    };
+    serde_json::json!({"type": "focus", "active": active, "until": until, "sites": sites,
+        "adult": adult_sites, "safeSearch": adult})
+}
+
+#[cfg(test)]
+mod focus_reply_tests {
+    use super::*;
+    #[test]
+    fn stale_or_missing_focus_files_block_nothing() {
+        let dir = std::env::temp_dir().join(format!("buddy-focus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("focus.json");
+        assert_eq!(focus_reply(&file, 1000)["active"], false);
+        atomic(&file, &serde_json::json!({"active": true, "until": 2000, "sites": ["youtube.com"]})).unwrap();
+        assert_eq!(focus_reply(&file, 1000)["active"], true);
+        assert_eq!(focus_reply(&file, 1000)["sites"][0], "youtube.com");
+        assert_eq!(focus_reply(&file, 2001)["active"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn adult_sites_block_always_or_only_during_focus() {
+        let dir = std::env::temp_dir().join(format!("buddy-adult-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("focus.json");
+        let blocked = |adult: &str, now: u64| {
+            atomic(&file, &serde_json::json!({"active": true, "until": 2000, "sites": [], "adult": adult})).unwrap();
+            let reply = focus_reply(&file, now);
+            assert_eq!(reply["safeSearch"], reply["adult"].as_array().is_some_and(|a| !a.is_empty()));
+            reply["adult"].as_array().is_some_and(|a| a.iter().any(|d| d == "pornhub.com") && a.iter().any(|d| d == "xxx"))
+        };
+        assert!(blocked("always", 5000), "always: even after focus ends");
+        assert!(blocked("focus", 1000) && !blocked("focus", 5000));
+        assert!(!blocked("off", 1000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

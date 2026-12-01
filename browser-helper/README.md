@@ -1,11 +1,11 @@
 # Buddy page helper
 
-This optional Chrome/Edge companion connects the page you explicitly choose to Desktop Buddy's `/fill` command. It preserves your existing browser session.
+This optional Chrome/Edge/Brave companion connects the page you explicitly choose to Desktop Buddy's `/fill` command. It preserves your existing browser session.
 
 1. Keep the entire release folder together. It contains `desktop-buddy.exe`, `buddy-browser-host.exe`, and this `browser-helper` folder.
-2. In Chrome's or Edge's extension management page, enable developer mode and choose **Load unpacked**, selecting this folder.
+2. In Chrome's, Edge's or Brave's extension management page, enable developer mode and choose **Load unpacked**, selecting this folder.
 3. Copy the extension ID shown there (also shown in the helper popup).
-4. Run `Install-Browser-Helper.ps1 -ExtensionId YOUR_EXTENSION_ID` from this folder. It registers only the current user's native messaging host; administrator access is unnecessary. Moving the release folder requires rerunning this step. If Chrome and Edge assign different extension IDs, run it separately with `-Browser Chrome` and `-Browser Edge`, using each browser's ID.
+4. Run `Install-Browser-Helper.ps1 -ExtensionId YOUR_EXTENSION_ID` from this folder. It registers only the current user's native messaging host; administrator access is unnecessary. Moving the release folder requires rerunning this step. If your browsers assign different extension IDs, run it separately with `-Browser Chrome`, `-Browser Edge` or `-Browser Brave`, using each browser's ID.
 5. On the question page, click the helper and **Connect this page**. Access is requested only for that website. The connection expires after five minutes, on navigation, or when disconnected.
 6. Use `/fill` in Buddy. Capture the questions, choose answer fields and a Codex model, generate, review, then fill. Buddy does not submit, run code, or change the selected coding language.
 

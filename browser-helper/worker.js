@@ -78,3 +78,38 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 });
 chrome.tabs.onRemoved.addListener((id) => { if (target?.tabId === id) disconnect(); });
 chrome.tabs.onUpdated.addListener((id, change) => { if (target?.tabId === id && (change.status === "loading" || change.url)) disconnect(); });
+
+// Focus mode: while a Buddy focus timer runs, its chosen sites are blocked with the browser's own
+// rules. The helper answers from Buddy's focus.json; nothing is sent anywhere else.
+const FOCUS_HOST = "local.dharu.desktopbuddy.page_helper";
+// With 18+ blocking on: strict SafeSearch on the big search engines and YouTube Restricted Mode.
+// A redirect that would not change the URL (the setting is already there) is skipped by the browser.
+const safeParam = (id, regexFilter, key, value) => ({
+  id, priority: 1, condition: { regexFilter, resourceTypes: ["main_frame"] },
+  action: { type: "redirect", redirect: { transform: { queryTransform: { addOrReplaceParams: [{ key, value }] } } } },
+});
+const SAFE_SEARCH = [
+  safeParam(1002, "^https://(www\\.)?google\\.[a-z.]+/search", "safe", "active"),
+  safeParam(1003, "^https://(www\\.)?bing\\.com/search", "adlt", "strict"),
+  safeParam(1004, "^https://(www\\.)?duckduckgo\\.com/", "kp", "1"),
+  { id: 1005, priority: 1, condition: { requestDomains: ["youtube.com", "youtube-nocookie.com"], resourceTypes: ["main_frame", "sub_frame", "xmlhttprequest"] },
+    action: { type: "modifyHeaders", requestHeaders: [{ header: "YouTube-Restrict", operation: "set", value: "Moderate" }] } },
+];
+async function syncFocus() {
+  let reply;
+  try { reply = await chrome.runtime.sendNativeMessage(FOCUS_HOST, { type: "focus" }); } catch { reply = { active: false, sites: [] }; }
+  const sites = reply?.active && Array.isArray(reply.sites) ? reply.sites.filter((site) => typeof site === "string").slice(0, 200) : [];
+  const adult = Array.isArray(reply?.adult) ? reply.adult.filter((site) => typeof site === "string").slice(0, 200) : [];
+  const pages = ["main_frame", "sub_frame"];
+  const rules = sites.map((site, index) => ({ id: index + 1, priority: 1, action: { type: "block" }, condition: { requestDomains: [site], resourceTypes: pages } }));
+  if (adult.length) rules.push({ id: 1001, priority: 1, action: { type: "block" }, condition: { requestDomains: adult, resourceTypes: pages } });
+  if (reply?.safeSearch === true) rules.push(...SAFE_SEARCH);
+  const old = await chrome.declarativeNetRequest.getDynamicRules();
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: old.map((rule) => rule.id), addRules: rules });
+  // Wake again when this session is due, so blocks lift on time between the minute checks.
+  if (reply?.active && reply.until > Date.now()) chrome.alarms.create("focus-end", { when: reply.until + 1000 });
+}
+chrome.alarms.create("focus", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name.startsWith("focus")) void syncFocus(); });
+chrome.runtime.onStartup.addListener(() => void syncFocus());
+chrome.runtime.onInstalled.addListener(() => void syncFocus());

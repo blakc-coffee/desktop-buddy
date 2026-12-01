@@ -4,7 +4,7 @@ Desktop Buddy is a Windows desktop pet and quick launcher for files, projects, t
 
 ![Simple pet family rendered by Buddy](docs/screenshots/quiet-pet-family.png)
 
-*Artwork preview rendered by Buddy’s native renderer. Choose from 11 pets with `/pet` or right-click → Choose pet. [Pet tokens, animation behavior, and validation](docs/quiet-pet-family-0.4.md).*
+*Rendered by Buddy's own drawing code. Choose Calico or the white Samoyed in Tools → Settings → Pet. [Pet art and animation notes](docs/quiet-pet-family-0.4.md).*
 
 ## Get started
 

@@ -22,7 +22,7 @@ pub enum Appearance {
     Calico,
     Panda,
     Husky,
-    Siamese, BlueCat, Dachshund, Samoyed, Collie, RedPanda, Otter, Capybara,
+    Dachshund, Samoyed, Collie, Otter, Capybara,
 }
 
 pub const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
@@ -37,7 +37,7 @@ impl Appearance {
             Self::Calico => "calico",
             Self::Panda => "panda",
             Self::Husky => "husky",
-            Self::Siamese=>"siamese",Self::BlueCat=>"blue-cat",Self::Dachshund=>"dachshund",Self::Samoyed=>"samoyed",Self::Collie=>"collie",Self::RedPanda=>"red-panda",Self::Otter=>"otter",Self::Capybara=>"capybara",
+            Self::Dachshund=>"dachshund",Self::Samoyed=>"samoyed",Self::Collie=>"collie",Self::Otter=>"otter",Self::Capybara=>"capybara",
         }
     }
 
@@ -45,18 +45,17 @@ impl Appearance {
         match key.trim().to_ascii_lowercase().as_str() {
             "dog" => Self::Dog,
             "calico" => Self::Calico,
-            "panda" => Self::Panda,
-            "siamese"=>Self::Siamese,"blue-cat"=>Self::BlueCat,"dachshund"=>Self::Dachshund,"samoyed"=>Self::Samoyed,"collie"=>Self::Collie,"red-panda"=>Self::RedPanda,"otter"=>Self::Otter,"capybara"=>Self::Capybara,
+            "dachshund"=>Self::Dachshund,"samoyed"=>Self::Samoyed,"collie"=>Self::Collie,"otter"=>Self::Otter,"capybara"=>Self::Capybara,
             _ => Self::Calico,
         }
     }
 
-    pub fn label(self)->&'static str {match self {Self::Siamese=>"Siamese",Self::BlueCat=>"Blue shorthair",Self::Dachshund=>"Dachshund",Self::Samoyed=>"Samoyed",Self::Collie=>"Border collie",Self::RedPanda=>"Red panda",Self::Otter=>"Otter",Self::Capybara=>"Capybara",Self::Dog=>"Shiba Inu",Self::Panda=>"Panda",_=>"Calico"}}
-    pub fn family(self)->Self {match self {Self::Siamese|Self::BlueCat=>Self::Calico,Self::Dachshund|Self::Samoyed|Self::Collie=>Self::Dog,Self::RedPanda|Self::Otter|Self::Capybara=>Self::Panda,_=>self}}
-    pub fn token(self)->&'static str {match self {Self::RedPanda=>"apple",Self::Otter=>"clam",Self::Capybara=>"leaf",Self::Panda=>"bamboo",_ if self.family()==Self::Dog=>"bone",_=>"fish"}}
+    pub fn label(self)->&'static str {match self {Self::Dachshund=>"Dachshund",Self::Samoyed=>"Samoyed",Self::Collie=>"Border collie",Self::Otter=>"Otter",Self::Capybara=>"Capybara",Self::Dog=>"Shiba Inu",Self::Panda=>"Panda",_=>"Calico"}}
+    pub fn family(self)->Self {match self {Self::Dachshund|Self::Samoyed|Self::Collie=>Self::Dog,Self::Otter|Self::Capybara=>Self::Panda,_=>self}}
+    pub fn token(self)->&'static str {match self {Self::Otter=>"clam",Self::Capybara=>"leaf",Self::Panda=>"bamboo",_ if self.family()==Self::Dog=>"bone",_=>"fish"}}
     /// Application chrome and UI theme palette.
     pub fn palette(self) -> Palette {
-        if self.family()!=self {let mut palette=self.family().palette();palette.accent=match self {Self::Siamese=>rgb(165,188,204),Self::BlueCat=>rgb(172,175,194),Self::Dachshund=>rgb(207,157,117),Self::Samoyed=>rgb(211,202,214),Self::Collie=>rgb(210,209,196),Self::RedPanda=>rgb(211,145,104),Self::Otter=>rgb(185,151,115),_=>rgb(189,170,122)};return palette;}
+        if self.family()!=self {let mut palette=self.family().palette();palette.accent=match self {Self::Dachshund=>rgb(207,157,117),Self::Samoyed=>rgb(211,202,214),Self::Collie=>rgb(210,209,196),Self::Otter=>rgb(185,151,115),_=>rgb(189,170,122)};return palette;}
         match self {
             Self::Cat => Palette {
                 surface: rgb(43, 30, 49),
@@ -1829,9 +1828,7 @@ impl Appearance {
             Self::Calico => &CALICO_SETS,
             Self::Panda => &PANDA_SETS,
             Self::Husky => &HUSKY_SETS,
-            Self::Siamese|Self::BlueCat=>&CAT_SETS,
             Self::Dachshund|Self::Samoyed|Self::Collie=>&DOG_SETS,
-            Self::RedPanda=>&CALICO_SETS,
             Self::Otter|Self::Capybara=>&PANDA_SETS,
         }
     }
@@ -1960,6 +1957,7 @@ impl Canvas {
 include!("pet_final.rs");
 include!("pet_quiet.rs");
 include!("pet_reference.rs");
+include!("pet_rig.rs");
 
 /// Species-specific Todo control, drawn in the pet's logical 96-DPI space.
 pub unsafe fn draw_todo_icon(dc: HDC, appearance: Appearance, due: bool) {
@@ -2156,6 +2154,11 @@ pub unsafe fn draw_pose(
     cue: Option<Cue>,
 ) { draw_pose_accessory(dc, appearance, hover, dpi, pose, file_motion, awake, cue, false); }
 pub unsafe fn draw_pose_accessory(dc: HDC, appearance: Appearance, hover: bool, dpi: i32, pose: PoseKeyframe, file_motion: Option<(i32,i32)>, awake: bool, cue: Option<Cue>, nerdy: bool) {
+    draw_pose_rigged(dc, appearance, hover, dpi, pose, file_motion, awake, cue, nerdy, &RigPose::default());
+}
+/// Like `draw_pose_accessory`, with the head, body and tail moved by `rig`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn draw_pose_rigged(dc: HDC, appearance: Appearance, hover: bool, dpi: i32, pose: PoseKeyframe, file_motion: Option<(i32,i32)>, awake: bool, cue: Option<Cue>, nerdy: bool, rig: &RigPose) {
     let pose=appearance.context_pose(pose,cue);
     let saved = SaveDC(dc);
     let pixel = dpi as f32 / 96.0;
@@ -2180,8 +2183,8 @@ pub unsafe fn draw_pose_accessory(dc: HDC, appearance: Appearance, hover: bool, 
 
     SetPolyFillMode(dc, WINDING);
     let canvas = Canvas { dc, dpi };
-    if !draw_reference_pet(&canvas,appearance){draw_final_art(&canvas, appearance, awake || nerdy);}
-    if nerdy { draw_glasses(dc, appearance, dpi); }
+    if !draw_reference_rig(&canvas, appearance, rig) && !draw_reference_pet(&canvas,appearance){draw_final_art(&canvas, appearance, awake || nerdy);}
+    if nerdy { draw_laptop(dc, appearance, dpi); }
     if let Some((file_x, file_y)) = file_motion {
         use ArtPath::*;
         let palette = appearance.palette();
@@ -2248,27 +2251,67 @@ unsafe fn draw_cue(canvas: &Canvas, palette: Palette, cue: Cue) {
 }
 
 /// Lightweight accessory following each species' illustrated eye positions.
-pub unsafe fn draw_glasses(dc: HDC, appearance: Appearance, dpi: i32) {
+/// Which paws are lifted on a typing beat: they take turns, with a rest beat between.
+fn paws_up(beat: u32) -> (bool, bool) {
+    match beat % 4 {
+        0 => (false, true),
+        2 => (true, false),
+        _ => (false, false),
+    }
+}
+
+/// While Kitty thinks, it works on a little silver laptop: the lid faces you with a cat logo,
+/// both paws rest on the keyboard and tap in turn. Plain shapes, no images, nothing cached.
+pub unsafe fn draw_laptop(dc: HDC, appearance: Appearance, dpi: i32) {
     use ArtPath::*;
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let beat = (START.get_or_init(std::time::Instant::now).elapsed().as_millis() / 150) as u32;
     let saved = SaveDC(dc);
     let canvas = Canvas { dc, dpi };
-    let (x, y, right, ry) = reference_eyes(appearance).unwrap_or_else(|| match appearance {
-        Appearance::Calico | Appearance::Cat => (550,490,840,480),
-        Appearance::Dog | Appearance::Husky => (515,460,840,465),
-        Appearance::Panda => (310,825,550,785),
-        Appearance::Dachshund=>(495,520,705,520),
-        Appearance::Otter=>(345,805,540,805),
-        Appearance::Capybara=>(430,530,650,530),
-        _=>(570,480,825,480),
-    });
-    // Oversized square frames; panda anchors are closer together.
-    let ink=rgb(48,33,29);
-    let (w,h,stroke)=if reference_eyes(appearance).is_some(){let w=(right-x)*48/100;(w,w*4/5,(w*28/100).max(22))}else{match appearance {Appearance::Panda=>(111,96,33),Appearance::Otter=>(88,72,28),Appearance::Capybara|Appearance::Dachshund=>(100,85,30),Appearance::Calico|Appearance::Cat|Appearance::Dog|Appearance::Husky=>(142,112,39),_=>(118,96,32)}};
-    for (cx,cy) in [(x,y),(right,ry)] {
-        canvas.path(&[Move(cx-w+40,cy-h),Line(cx+w-40,cy-h),Curve(cx+w-5,cy-h,cx+w,cy-h+24,cx+w,cy-h+46),Line(cx+w,cy+h-46),Curve(cx+w,cy+h-10,cx+w-22,cy+h,cx+w-46,cy+h),Line(cx-w+46,cy+h),Curve(cx-w+10,cy+h,cx-w,cy+h-22,cx-w,cy+h-46),Line(cx-w,cy-h+46),Curve(cx-w,cy-h+12,cx-w+18,cy-h,cx-w+40,cy-h),Close],None,Some(ink),stroke);
-        canvas.path(&[Move(cx-w+40,cy-h+33),Line(cx-w+65,cy-h+33),Move(cx-w+31,cy-h+53),Line(cx-w+43,cy-h+40)],None,Some(rgb(255,239,208)),13);
+    let (x, y, right, _) = reference_eyes(appearance).unwrap_or((550, 490, 840, 480));
+    let span = right - x;
+    let cx = (x + right) / 2;
+    let (top, w, h) = (y + span * 95 / 100, span * 155 / 100, span * 115 / 100);
+    let (silver, edge, ink) = (rgb(206, 210, 218), rgb(150, 156, 168), rgb(110, 80, 70));
+    let (left_up, right_up) = paws_up(beat);
+    // Paws on the keyboard either side of the lid; a lifted paw sits a little higher.
+    for (side, up) in [(-1, left_up), (1, right_up)] {
+        let px = cx + side * w * 98 / 100;
+        let lift = if up { span * 12 / 100 } else { 0 };
+        let (t, b) = (top + h * 72 / 100 - lift, top + h * 102 / 100 - lift);
+        canvas.oval([px - span * 30 / 100, t, px + span * 30 / 100, b], Some(rgb(253, 240, 220)), Some(ink), 12);
+        if !up {
+            // Tap marks beside the paw that just landed.
+            let mx = cx + side * w * 128 / 100;
+            canvas.path(&[Move(mx, top + h * 70 / 100), Line(mx + side * span * 15 / 100, top + h * 60 / 100),
+                Move(mx + side * span * 5 / 100, top + h * 85 / 100), Line(mx + side * span * 22 / 100, top + h * 80 / 100)],
+                None, Some(rgb(120, 190, 255)), 14);
+        }
     }
-    canvas.path(&[Move(x+w,y-18),Curve(x+w+12,y-40,right-w-12,ry-40,right-w,ry-18)],None,Some(ink),stroke-3);
-    canvas.path(&[Move(x-w,y-30),Line(x-w-34,y-30),Move(right+w,ry-30),Line(right+w+34,ry-30)],None,Some(ink),stroke-4);
-    let _ = RestoreDC(dc,saved);
+    // Back of the lid, tilted toward the pet, with the cat logo.
+    canvas.path(&[Move(cx - w * 92 / 100, top + h), Line(cx + w * 92 / 100, top + h), Line(cx + w * 80 / 100, top),
+        Line(cx - w * 80 / 100, top), Close], Some(silver), Some(edge), 12);
+    let (lx, ly, r) = (cx, top + h * 48 / 100, span * 22 / 100);
+    canvas.oval([lx - r, ly - r * 8 / 10, lx + r, ly + r * 9 / 10], Some(rgb(245, 170, 110)), None, 0);
+    for side in [-1, 1] {
+        canvas.path(&[Move(lx + side * r, ly - r * 2 / 10), Line(lx + side * r * 75 / 100, ly - r * 125 / 100),
+            Line(lx + side * r * 2 / 10, ly - r * 65 / 100), Close], Some(rgb(245, 170, 110)), None, 0);
+    }
+    // Keyboard deck in front.
+    canvas.path(&[Move(cx - w * 115 / 100, top + h), Line(cx + w * 115 / 100, top + h), Line(cx + w * 115 / 100, top + h * 113 / 100),
+        Line(cx - w * 115 / 100, top + h * 113 / 100), Close], Some(edge), None, 0);
+    let _ = RestoreDC(dc, saved);
+}
+
+#[cfg(test)]
+mod laptop_tests {
+    use super::*;
+    #[test]
+    fn paws_take_turns_tapping() {
+        assert_eq!(paws_up(0), (false, true));
+        assert_eq!(paws_up(1), (false, false));
+        assert_eq!(paws_up(2), (true, false));
+        assert_eq!(paws_up(3), (false, false));
+        assert_eq!(paws_up(4), paws_up(0));
+    }
 }
